@@ -1,0 +1,276 @@
+// Marketing ingestion schema — par1k automations § marketing/trend-ideation.
+// Lives in a SEPARATE Postgres database (`marketing` on cluster aj:2420), not the
+// platform DB. Has its own drizzle config + migrations folder so platform's
+// db:migrate never touches these tables.
+//
+// Plan: /Users/arpitjhamb/.claude/plans/go-thru-the-2-jolly-bonbon.md
+// Extension log: ./EXTENSIONS.md
+
+import { sql } from "drizzle-orm";
+import {
+  bigint,
+  bigserial,
+  boolean,
+  customType,
+  index,
+  integer,
+  jsonb,
+  numeric,
+  pgSchema,
+  text,
+  timestamp,
+  uniqueIndex,
+} from "drizzle-orm/pg-core";
+
+export const marketing = pgSchema("marketing");
+
+export const marketingSourceSlug = marketing.enum("marketing_source_slug", [
+  "github",
+  "hn",
+  "reddit",
+  "rss",
+  "product_hunt",
+  "youtube",
+  "google_trends",
+  "linkedin",
+  "x_kols",
+  "x_trends",
+  "instagram",
+]);
+
+export const marketingScrapeStatus = marketing.enum("marketing_scrape_status", [
+  "running",
+  "success",
+  "failed",
+]);
+
+export const marketingProcessingStatus = marketing.enum(
+  "marketing_processing_status",
+  ["pending", "processed", "failed", "skipped"],
+);
+
+export const marketingEntityType = marketing.enum("marketing_entity_type", [
+  "person",
+  "company",
+  "product",
+  "concept",
+]);
+
+// pgvector column type. Dim 3072 for Gemini's gemini-embedding-001 (matryoshka).
+// pgvector 0.6 stores 3072-dim vectors but cannot HNSW-index them
+// (HNSW capped at 2000). Sequential scan is fine until ~50K rows.
+const vector3072 = customType<{ data: number[]; driverData: string }>({
+  dataType() {
+    return "vector(3072)";
+  },
+  toDriver(value: number[]) {
+    return `[${value.join(",")}]`;
+  },
+  fromDriver(value: string) {
+    return value
+      .replace(/^\[|\]$/g, "")
+      .split(",")
+      .map(Number);
+  },
+});
+
+export const marketingSources = marketing.table(
+  "marketing_sources",
+  {
+    id: integer("id").primaryKey().generatedByDefaultAsIdentity(),
+    slug: marketingSourceSlug("slug").notNull().unique(),
+    tier: integer("tier").notNull(),
+    cadenceMinutes: integer("cadence_minutes").notNull(),
+    enabled: boolean("enabled").notNull().default(true),
+    lastRunAt: timestamp("last_run_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => ({
+    enabledIdx: index("marketing_sources_enabled_idx").on(t.enabled),
+  }),
+);
+
+export const marketingKols = marketing.table(
+  "marketing_kols",
+  {
+    id: integer("id").primaryKey().generatedByDefaultAsIdentity(),
+    displayName: text("display_name").notNull(),
+    tier: integer("tier"),
+    linkedinHandle: text("linkedin_handle"),
+    xHandle: text("x_handle"),
+    instagramHandle: text("instagram_handle"),
+    youtubeChannelId: text("youtube_channel_id"),
+    notes: text("notes"),
+    userOwner: text("user_owner").notNull().default("aj"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => ({
+    displayNameUniq: uniqueIndex("marketing_kols_display_name_uniq").on(
+      t.displayName,
+    ),
+    linkedinHandleIdx: index("marketing_kols_linkedin_handle_idx").on(
+      t.linkedinHandle,
+    ),
+    xHandleIdx: index("marketing_kols_x_handle_idx").on(t.xHandle),
+    instagramHandleIdx: index("marketing_kols_instagram_handle_idx").on(
+      t.instagramHandle,
+    ),
+  }),
+);
+
+export const marketingScrapeRuns = marketing.table(
+  "marketing_scrape_runs",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    sourceId: integer("source_id")
+      .notNull()
+      .references(() => marketingSources.id, { onDelete: "cascade" }),
+    startedAt: timestamp("started_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    completedAt: timestamp("completed_at", { withTimezone: true }),
+    itemsFetched: integer("items_fetched").notNull().default(0),
+    itemsInserted: integer("items_inserted").notNull().default(0),
+    itemsSkippedDedup: integer("items_skipped_dedup").notNull().default(0),
+    apifyCostUsd: numeric("apify_cost_usd", { precision: 10, scale: 4 }),
+    apifyRunId: text("apify_run_id"),
+    status: marketingScrapeStatus("status").notNull().default("running"),
+    errorMessage: text("error_message"),
+  },
+  (t) => ({
+    sourceStartedIdx: index("marketing_scrape_runs_source_started_idx").on(
+      t.sourceId,
+      t.startedAt.desc(),
+    ),
+  }),
+);
+
+export const marketingRawItems = marketing.table(
+  "marketing_raw_items",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    sourceId: integer("source_id")
+      .notNull()
+      .references(() => marketingSources.id, { onDelete: "cascade" }),
+    kolId: integer("kol_id").references(() => marketingKols.id, {
+      onDelete: "set null",
+    }),
+    externalId: text("external_id").notNull(),
+    externalUrl: text("external_url"),
+    contentHash: text("content_hash").notNull(),
+    title: text("title"),
+    body: text("body"),
+    authorHandle: text("author_handle"),
+    publishedAt: timestamp("published_at", { withTimezone: true }),
+    metrics: jsonb("metrics"),
+    payload: jsonb("payload"),
+    imageUrls: jsonb("image_urls"),
+    processingStatus: marketingProcessingStatus("processing_status")
+      .notNull()
+      .default("pending"),
+    processedAt: timestamp("processed_at", { withTimezone: true }),
+    // Iteration 2 — Gemini-driven flags. NULL until processed.
+    isRelevant: boolean("is_relevant"),
+    isLeadSignal: boolean("is_lead_signal"),
+    relevanceReasoning: text("relevance_reasoning"),
+    userOwner: text("user_owner").notNull().default("aj"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => ({
+    sourceExternalUniq: uniqueIndex(
+      "marketing_raw_items_source_external_uniq",
+    ).on(t.sourceId, t.externalId),
+    sourceContentHashUniq: uniqueIndex(
+      "marketing_raw_items_source_content_hash_uniq",
+    ).on(t.sourceId, t.contentHash),
+    processingStatusIdx: index(
+      "marketing_raw_items_processing_status_idx",
+    ).on(t.processingStatus),
+    sourcePublishedIdx: index("marketing_raw_items_source_published_idx").on(
+      t.sourceId,
+      t.publishedAt.desc(),
+    ),
+    kolIdx: index("marketing_raw_items_kol_idx").on(t.kolId),
+  }),
+);
+
+export const marketingExtractedEntities = marketing.table(
+  "marketing_extracted_entities",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    rawItemId: bigint("raw_item_id", { mode: "number" })
+      .notNull()
+      .references(() => marketingRawItems.id, { onDelete: "cascade" }),
+    entityType: marketingEntityType("entity_type").notNull(),
+    entityValue: text("entity_value").notNull(),
+    confidence: numeric("confidence", { precision: 4, scale: 3 }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => ({
+    rawItemIdx: index("marketing_extracted_entities_raw_item_idx").on(
+      t.rawItemId,
+    ),
+    typeValueIdx: index("marketing_extracted_entities_type_value_idx").on(
+      t.entityType,
+      t.entityValue,
+    ),
+  }),
+);
+
+export const marketingEmbeddings = marketing.table("marketing_embeddings", {
+  rawItemId: bigint("raw_item_id", { mode: "number" })
+    .primaryKey()
+    .references(() => marketingRawItems.id, { onDelete: "cascade" }),
+  embedding: vector3072("embedding").notNull(),
+  model: text("model")
+    .notNull()
+    .default(sql`'gemini-embedding-001'`),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});
+
+// Mirrors platform.platform_events but lives in the marketing DB (separate
+// physical Postgres). Founder dashboard later aggregates both.
+export const marketingApifyRunStatus = marketing.enum(
+  "marketing_apify_run_status",
+  ["running", "completed", "failed"],
+);
+
+export const marketingApifyRuns = marketing.table("marketing_apify_runs", {
+  id: bigserial("id", { mode: "number" }).primaryKey(),
+  runId: text("run_id").notNull(),
+  actor: text("actor").notNull(),
+  startedAt: timestamp("started_at", { withTimezone: true }).defaultNow(),
+  completedAt: timestamp("completed_at", { withTimezone: true }),
+  totalCostUsd: numeric("total_cost_usd", { precision: 10, scale: 4 }),
+  status: marketingApifyRunStatus("status").notNull().default("running"),
+});
+
+export const marketingEvents = marketing.table(
+  "marketing_events",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    eventType: text("event_type").notNull(),
+    actor: text("actor"),
+    payload: jsonb("payload"),
+    costUsd: numeric("cost_usd", { precision: 10, scale: 4 }),
+    occurredAt: timestamp("occurred_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => ({
+    eventTypeIdx: index("marketing_events_event_type_idx").on(t.eventType),
+    occurredAtIdx: index("marketing_events_occurred_at_idx").on(
+      t.occurredAt.desc(),
+    ),
+  }),
+);

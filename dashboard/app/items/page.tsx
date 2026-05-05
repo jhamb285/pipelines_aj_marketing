@@ -1,0 +1,280 @@
+import Link from "next/link";
+import { AnalyzeVideoButton } from "../../components/AnalyzeVideoButton";
+import { Nav } from "../../components/Nav";
+import { clip, fmtNum, timeAgo } from "../../lib/format";
+import { listItems } from "../../lib/queries";
+
+export const dynamic = "force-dynamic";
+
+export default async function ItemsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ source?: string; kol?: string; q?: string; page?: string; rt?: string; relevant?: string; lead?: string; sort?: string }>;
+}) {
+  const sp = await searchParams;
+  const page = sp.page ? parseInt(sp.page, 10) : 1;
+  const excludeRetweets = sp.rt !== "1";
+  const relevantOnly = sp.relevant === "1";
+  const leadOnly = sp.lead === "1";
+  const sort = sp.sort === "likes" ? "likes" : "published";
+
+  const { rows, total } = await listItems({
+    source: sp.source,
+    kolId: sp.kol ? parseInt(sp.kol, 10) : undefined,
+    q: sp.q,
+    excludeRetweets,
+    relevantOnly,
+    leadOnly,
+    sort,
+    page,
+    pageSize: 30,
+  });
+  const pageSize = 30;
+  const pages = Math.max(1, Math.ceil(total / pageSize));
+
+  const linkBase = (overrides: Record<string, string | undefined>) => {
+    const next = new URLSearchParams();
+    if (sp.source) next.set("source", sp.source);
+    if (sp.kol) next.set("kol", sp.kol);
+    if (sp.q) next.set("q", sp.q);
+    if (sp.rt === "1") next.set("rt", "1");
+    if (sp.relevant === "1") next.set("relevant", "1");
+    if (sp.lead === "1") next.set("lead", "1");
+    if (sp.sort === "likes") next.set("sort", "likes");
+    if (page > 1) next.set("page", String(page));
+    for (const [k, v] of Object.entries(overrides)) {
+      if (v == null) next.delete(k);
+      else next.set(k, v);
+    }
+    return `/items${next.toString() ? "?" + next.toString() : ""}`;
+  };
+
+  return (
+    <>
+      <Nav active="items" />
+      <main className="max-w-7xl mx-auto px-6 py-6 space-y-4">
+        <div className="flex items-baseline justify-between">
+          <h1 className="text-xl font-semibold text-zinc-100">
+            Items <span className="text-zinc-500 text-sm font-normal">— {fmtNum(total)} matching</span>
+          </h1>
+          <div className="text-xs flex gap-3 items-center">
+            <Link
+              href={linkBase({ relevant: relevantOnly ? undefined : "1", page: undefined })}
+              className={relevantOnly ? "text-green-400" : "text-zinc-500 hover:text-zinc-300"}
+            >
+              {relevantOnly ? "✓ relevant only" : "relevant only"}
+            </Link>
+            <Link
+              href={linkBase({ lead: leadOnly ? undefined : "1", page: undefined })}
+              className={leadOnly ? "text-amber-400" : "text-zinc-500 hover:text-zinc-300"}
+            >
+              {leadOnly ? "✓ lead signals" : "lead signals only"}
+            </Link>
+            <Link
+              href={linkBase({ rt: excludeRetweets ? "1" : undefined, page: undefined })}
+              className="text-zinc-500 hover:text-zinc-300"
+            >
+              {excludeRetweets ? "show retweets" : "hide retweets"}
+            </Link>
+            <span className="text-zinc-700">|</span>
+            <span className="text-zinc-500">sort:</span>
+            <Link
+              href={linkBase({ sort: undefined, page: undefined })}
+              className={sort === "published" ? "text-zinc-200" : "text-zinc-500 hover:text-zinc-300"}
+            >
+              published
+            </Link>
+            <Link
+              href={linkBase({ sort: "likes", page: undefined })}
+              className={sort === "likes" ? "text-zinc-200" : "text-zinc-500 hover:text-zinc-300"}
+            >
+              likes
+            </Link>
+          </div>
+        </div>
+
+        {/* Filters */}
+        <form action="/items" method="get" className="flex gap-2 text-sm">
+          <input
+            name="q"
+            defaultValue={sp.q ?? ""}
+            placeholder="search title/body…"
+            className="bg-zinc-900 border border-zinc-800 rounded px-3 py-1.5 text-sm text-zinc-100 placeholder-zinc-500 flex-1 max-w-md"
+          />
+          <select
+            name="source"
+            defaultValue={sp.source ?? ""}
+            className="bg-zinc-900 border border-zinc-800 rounded px-2 py-1.5 text-sm text-zinc-100"
+          >
+            <option value="">all sources</option>
+            <option value="hn">hn</option>
+            <option value="rss">rss</option>
+            <option value="google_trends">google_trends</option>
+            <option value="github">github</option>
+            <option value="reddit">reddit</option>
+            <option value="product_hunt">product_hunt</option>
+            <option value="youtube">youtube</option>
+            <option value="linkedin">linkedin</option>
+            <option value="x_kols">x_kols</option>
+            <option value="x_trends">x_trends</option>
+            <option value="instagram">instagram</option>
+          </select>
+          {!excludeRetweets ? <input type="hidden" name="rt" value="1" /> : null}
+          <button className="px-3 py-1.5 bg-zinc-100 text-zinc-900 rounded text-sm">Apply</button>
+          {(sp.source || sp.kol || sp.q) && (
+            <Link
+              href="/items"
+              className="px-3 py-1.5 border border-zinc-800 rounded text-sm text-zinc-300"
+            >
+              Clear
+            </Link>
+          )}
+        </form>
+
+        <div className="border border-zinc-800 rounded-md overflow-x-auto">
+          <table className="w-full min-w-[1200px] text-sm">
+            <thead className="text-left text-zinc-500 text-xs uppercase tracking-wide">
+              <tr>
+                <th className="px-4 py-2 w-10">Flags</th>
+                <th className="px-3 py-2">Source</th>
+                <th className="px-3 py-2">KOL</th>
+                <th className="px-3 py-2">Author</th>
+                <th className="px-3 py-2">Body</th>
+                <th className="px-3 py-2">Topics</th>
+                <th className="px-3 py-2">Media</th>
+                <th className="px-3 py-2 text-right">Likes</th>
+                <th className="px-3 py-2 text-right">Published</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => {
+                const m = r.metrics as
+                  | { likes?: number; points?: number; story_id?: number; story_title?: string; type?: string }
+                  | null;
+                const likes = m?.likes ?? m?.points ?? null;
+                const isHnComment = m?.type === "comment";
+                return (
+                  <tr key={r.id} className="border-t border-zinc-800/60 hover:bg-zinc-900/30 align-top">
+                    <td className="px-4 py-2">
+                      <div className="flex gap-1 leading-none">
+                        {r.is_relevant === true && (
+                          <span title={r.relevance_reasoning ?? "Relevant"} className="inline-block w-2 h-2 rounded-full bg-green-500" />
+                        )}
+                        {r.is_lead_signal === true && (
+                          <span title={r.relevance_reasoning ?? "Lead signal"} className="inline-block w-2 h-2 rounded-full bg-amber-400" />
+                        )}
+                        {r.is_relevant === null && (
+                          <span title="not yet processed" className="inline-block w-2 h-2 rounded-full bg-zinc-700" />
+                        )}
+                      </div>
+                    </td>
+                    <td className="px-3 py-2 font-mono text-xs text-zinc-400">{r.source_slug}</td>
+                    <td className="px-3 py-2 text-zinc-300">
+                      {r.kol_name ? (
+                        <Link href={`/items?kol=${r.kol_id}`} className="hover:text-zinc-100">
+                          {r.kol_name}
+                        </Link>
+                      ) : (
+                        <span className="text-zinc-600">—</span>
+                      )}
+                    </td>
+                    <td className="px-3 py-2 text-zinc-500 font-mono text-xs">
+                      {r.author_handle ?? "—"}
+                    </td>
+                    <td className="px-3 py-2 max-w-xl">
+                      <Link href={`/items/${r.id}`} className="text-zinc-200 hover:text-white">
+                        {/* For HN comments, show the parent story title in dim gray */}
+                        {isHnComment && m?.story_title && (
+                          <div className="text-[11px] text-zinc-500 mb-0.5">
+                            re: {clip(m.story_title, 80)}
+                          </div>
+                        )}
+                        {r.title && (
+                          <div className="font-semibold mb-0.5">{clip(r.title, 90)}</div>
+                        )}
+                        <div className="text-zinc-400">{clip(r.body, 200)}</div>
+                      </Link>
+                      {r.relevance_reasoning && (r.is_relevant || r.is_lead_signal) && (
+                        <div className="mt-1 text-[11px] text-zinc-500 italic">
+                          {clip(r.relevance_reasoning, 140)}
+                        </div>
+                      )}
+                    </td>
+                    <td className="px-3 py-2">
+                      <div className="flex flex-wrap gap-1 max-w-[180px]">
+                        {(r.top_concepts ?? []).slice(0, 3).map((c) => (
+                          <Link
+                            key={c}
+                            href={`/items?q=${encodeURIComponent(c)}`}
+                            className="text-[11px] px-1.5 py-0.5 bg-zinc-900 border border-zinc-800 rounded hover:bg-zinc-800 text-zinc-300"
+                          >
+                            {clip(c, 30)}
+                          </Link>
+                        ))}
+                        {(!r.top_concepts || r.top_concepts.length === 0) && (
+                          <span className="text-zinc-700">—</span>
+                        )}
+                      </div>
+                    </td>
+                    <td className="px-3 py-2">
+                      {r.video_url ? (
+                        <div className="flex flex-col gap-1">
+                          <a
+                            href={r.video_url}
+                            target="_blank"
+                            rel="noopener"
+                            className="text-xs text-blue-400 hover:underline"
+                          >
+                            ▶ video
+                          </a>
+                          <AnalyzeVideoButton itemId={r.id} videoUrl={r.video_url} />
+                        </div>
+                      ) : (
+                        <span className="text-zinc-700 text-xs">—</span>
+                      )}
+                    </td>
+                    <td className="px-3 py-2 text-right text-zinc-400 tabular-nums whitespace-nowrap">
+                      {likes != null ? fmtNum(likes) : "—"}
+                    </td>
+                    <td className="px-3 py-2 text-right text-zinc-500 whitespace-nowrap">
+                      {timeAgo(r.published_at)}
+                    </td>
+                  </tr>
+                );
+              })}
+              {rows.length === 0 && (
+                <tr>
+                  <td colSpan={9} className="px-4 py-6 text-zinc-500 text-center">
+                    No items match these filters.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        {pages > 1 && (
+          <div className="flex items-center gap-2 text-sm text-zinc-400">
+            <span>page {page} / {pages}</span>
+            {page > 1 && (
+              <Link
+                href={linkBase({ page: String(page - 1) })}
+                className="px-3 py-1 border border-zinc-800 rounded hover:bg-zinc-900"
+              >
+                ← prev
+              </Link>
+            )}
+            {page < pages && (
+              <Link
+                href={linkBase({ page: String(page + 1) })}
+                className="px-3 py-1 border border-zinc-800 rounded hover:bg-zinc-900"
+              >
+                next →
+              </Link>
+            )}
+          </div>
+        )}
+      </main>
+    </>
+  );
+}

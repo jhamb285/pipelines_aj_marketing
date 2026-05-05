@@ -1,10 +1,17 @@
 # Trend / Ideation Engine
 
-**Category:** `marketing` · **Status:** `deferred` · **Repo:** `pipelines-ajpa/trend-ideation`
+**Category:** `marketing` · **Status:** `active (Phase 0)` · **Repo:** `pipelines-ajpa/trend-ideation` · **Owner:** AJ
 
-> Mines content trends across YouTube / Instagram / X / Google Trends to drive marketing topic selection.
+> Marketing data-ingestion layer. Pulls signals from 10 sources (GitHub, HN, Reddit, RSS, Product Hunt, YouTube, Google Trends, LinkedIn, X, Instagram) into shared Postgres for downstream trend synthesis and content generation.
 
 ---
+
+## Build plan
+
+Phased build is documented at `/Users/arpitjhamb/.claude/plans/go-thru-the-2-jolly-bonbon.md`. Read it end-to-end before contributing. Source specs:
+
+- `marketing/scraping-system-spec.md` — what to build, why, source list, KOL list
+- `marketing/full-context-handoff.md` — voice DNA, methodology, decisions log
 
 ## Read first
 
@@ -16,11 +23,14 @@ This repo is one workflow inside the par1k automations system. Architecture rule
 
 ## Where this workflow plugs in
 
-- **Reads from:** _TBD when built — typically shared Postgres tables (`platform/db`) and/or external scrapes_
-- **Writes to:** _TBD — typically `leads` (for inbound contacts) or workflow-specific staging tables_
-- **Called by:** _TBD — typically a cron schedule or the platform's queue dispatcher_
+- **Reads from:** external APIs (GitHub, HN, Reddit, RSS, Product Hunt, YouTube, Google Trends) and Apify actors (LinkedIn, X, Instagram)
+- **Writes to:** `marketing.*` schema in shared Postgres (cluster on `mediaos:9801`) — tables defined in `platform/db/schema.ts`
+- **Called by:** BullMQ scheduler (`platform/queue/scheduler.ts`) on cadences from `marketing.marketing_sources`
+- **Consumed by:** downstream marketing workflows (`content/`, `image-post/`, `video/`) read processed items via `marketing.v_ready_for_synthesis` view
 
-When this workflow is built out, fill these sections in with concrete table names, HTTP endpoints, and trigger sources. Until then, this is a scaffold.
+## Operations
+
+See `runbook.md` for SSH tunnel setup, key checks, queue smoke tests, and reprocess workflow.
 
 
 
