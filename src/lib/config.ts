@@ -103,4 +103,31 @@ export const PRODUCT_HUNT_TOPICS: string[] = [
   "productivity",
 ];
 
+// ─── HN scraper config ──────────────────────────────────────────────────────
+// Three tracks share the comment-tree fetch step:
+//   firehose       — broad story stream, points >50, last 30d (or last_run)
+//   ai_news        — last 24h, multi-keyword fan-out
+//   show_hn_github — last 7d, Show HN posts that link to a github.com/owner/repo
+
 export const HN_MIN_POINTS = 50;
+
+export const HN_AI_KEYWORDS: string[] = [
+  "AI agent",
+  "AI agents",
+  "LLM",
+  "MCP",
+  "agentic",
+  "Claude",
+  "GPT-5",
+  "Gemini",
+  "AI automation",
+  "vibe coding",
+  "Anthropic",
+  "OpenAI",
+];
+export const HN_AI_NEWS_WINDOW_HOURS = 24;
+export const HN_AI_NEWS_MIN_POINTS = 10;
+
+export const HN_SHOW_HN_WINDOW_DAYS = 7;
+export const HN_SHOW_HN_MIN_POINTS = 5;
+export const HN_SHOW_HN_TOP_N = 30;
