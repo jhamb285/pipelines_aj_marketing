@@ -16,7 +16,7 @@ export const dynamic = "force-dynamic";
 
 const SOURCE_FAMILY: Record<string, string> = {
   hn: "Hacker News",
-  rss: "RSS / blogs",
+  rss: "AI News",
   github: "GitHub",
   youtube: "YouTube",
   google_trends: "Google Trends",
