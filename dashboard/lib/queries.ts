@@ -270,6 +270,191 @@ export async function listKols(): Promise<KolWithStats[]> {
   return (r as unknown as { rows: KolWithStats[] }).rows;
 }
 
+// ─── Costs (Phase A.2) ───────────────────────────────────────────────────
+
+export type CostHeadline = {
+  apify_total: string;
+  apify_24h: string;
+  apify_7d: string;
+  apify_30d: string;
+  gemini_total: string;
+  gemini_24h: string;
+  gemini_7d: string;
+  gemini_30d: string;
+  total_total: string;
+  total_24h: string;
+  total_7d: string;
+  total_30d: string;
+};
+
+export async function getCostHeadline(): Promise<CostHeadline> {
+  const r = await db.execute(sql`
+    WITH apify AS (
+      SELECT
+        coalesce(sum(total_cost_usd), 0)::numeric                                                            AS total,
+        coalesce(sum(total_cost_usd) FILTER (WHERE started_at > now() - interval '24 hours'), 0)::numeric    AS d24h,
+        coalesce(sum(total_cost_usd) FILTER (WHERE started_at > now() - interval '7 days'),  0)::numeric     AS d7d,
+        coalesce(sum(total_cost_usd) FILTER (WHERE started_at > now() - interval '30 days'), 0)::numeric     AS d30d
+      FROM marketing.marketing_apify_runs
+    ),
+    gemini AS (
+      SELECT
+        coalesce(sum(cost_usd), 0)::numeric                                                                 AS total,
+        coalesce(sum(cost_usd) FILTER (WHERE occurred_at > now() - interval '24 hours'), 0)::numeric        AS d24h,
+        coalesce(sum(cost_usd) FILTER (WHERE occurred_at > now() - interval '7 days'),  0)::numeric         AS d7d,
+        coalesce(sum(cost_usd) FILTER (WHERE occurred_at > now() - interval '30 days'), 0)::numeric         AS d30d
+      FROM marketing.marketing_events
+      WHERE cost_usd IS NOT NULL
+    )
+    SELECT
+      a.total::text  AS apify_total,
+      a.d24h::text   AS apify_24h,
+      a.d7d::text    AS apify_7d,
+      a.d30d::text   AS apify_30d,
+      g.total::text  AS gemini_total,
+      g.d24h::text   AS gemini_24h,
+      g.d7d::text    AS gemini_7d,
+      g.d30d::text   AS gemini_30d,
+      (a.total + g.total)::text AS total_total,
+      (a.d24h  + g.d24h)::text  AS total_24h,
+      (a.d7d   + g.d7d)::text   AS total_7d,
+      (a.d30d  + g.d30d)::text  AS total_30d
+    FROM apify a, gemini g
+  `);
+  return (r as unknown as { rows: CostHeadline[] }).rows[0]!;
+}
+
+export type DailyCostRow = {
+  day: string;
+  apify_cost: string;
+  gemini_cost: string;
+  total_cost: string;
+  apify_runs: number;
+  gemini_events: number;
+};
+
+export async function getDailyCosts(daysBack = 30): Promise<DailyCostRow[]> {
+  // Generate every day in the window, even if no spend, so the chart has bars.
+  const r = await db.execute(sql`
+    WITH days AS (
+      SELECT generate_series(
+        date_trunc('day', now() - (${daysBack} - 1) * interval '1 day'),
+        date_trunc('day', now()),
+        interval '1 day'
+      )::date AS day
+    ),
+    apify AS (
+      SELECT
+        date_trunc('day', started_at)::date AS day,
+        sum(total_cost_usd)::numeric        AS spend,
+        count(*)::int                        AS runs
+      FROM marketing.marketing_apify_runs
+      WHERE started_at >= now() - (${daysBack} - 1) * interval '1 day'
+      GROUP BY 1
+    ),
+    gemini AS (
+      SELECT
+        date_trunc('day', occurred_at)::date AS day,
+        sum(cost_usd)::numeric                AS spend,
+        count(*)::int                          AS events
+      FROM marketing.marketing_events
+      WHERE occurred_at >= now() - (${daysBack} - 1) * interval '1 day'
+        AND cost_usd IS NOT NULL
+      GROUP BY 1
+    )
+    SELECT
+      d.day::text                                      AS day,
+      coalesce(a.spend, 0)::text                       AS apify_cost,
+      coalesce(g.spend, 0)::text                       AS gemini_cost,
+      (coalesce(a.spend, 0) + coalesce(g.spend, 0))::text AS total_cost,
+      coalesce(a.runs, 0)::int                         AS apify_runs,
+      coalesce(g.events, 0)::int                       AS gemini_events
+    FROM days d
+    LEFT JOIN apify a USING (day)
+    LEFT JOIN gemini g USING (day)
+    ORDER BY d.day
+  `);
+  return (r as unknown as { rows: DailyCostRow[] }).rows;
+}
+
+export type ApifyActorCost = {
+  actor: string;
+  runs: number;
+  spend: string;
+  last_run_at: Date | null;
+};
+
+export async function getApifyActorBreakdown(): Promise<ApifyActorCost[]> {
+  const r = await db.execute(sql`
+    SELECT
+      actor,
+      count(*)::int                       AS runs,
+      coalesce(sum(total_cost_usd), 0)::text AS spend,
+      max(started_at)                     AS last_run_at
+    FROM marketing.marketing_apify_runs
+    GROUP BY actor
+    ORDER BY sum(total_cost_usd) DESC NULLS LAST
+  `);
+  return (r as unknown as { rows: ApifyActorCost[] }).rows;
+}
+
+export type GeminiEventCost = {
+  event_type: string;
+  events: number;
+  spend: string;
+  last_occurred_at: Date | null;
+};
+
+export async function getGeminiEventBreakdown(): Promise<GeminiEventCost[]> {
+  const r = await db.execute(sql`
+    SELECT
+      event_type,
+      count(*)::int                AS events,
+      coalesce(sum(cost_usd), 0)::text AS spend,
+      max(occurred_at)             AS last_occurred_at
+    FROM marketing.marketing_events
+    WHERE cost_usd IS NOT NULL
+    GROUP BY event_type
+    ORDER BY sum(cost_usd) DESC NULLS LAST
+  `);
+  return (r as unknown as { rows: GeminiEventCost[] }).rows;
+}
+
+export type RecentCostRun = {
+  source: "apify" | "gemini";
+  label: string;
+  cost: string;
+  occurred_at: Date;
+  detail: string | null;
+};
+
+export async function getRecentCostRuns(limit = 20): Promise<RecentCostRun[]> {
+  const r = await db.execute(sql`
+    SELECT * FROM (
+      SELECT
+        'apify'::text                          AS source,
+        actor                                  AS label,
+        coalesce(total_cost_usd, 0)::text      AS cost,
+        coalesce(completed_at, started_at)     AS occurred_at,
+        run_id                                 AS detail
+      FROM marketing.marketing_apify_runs
+      WHERE total_cost_usd IS NOT NULL
+      UNION ALL
+      SELECT
+        'gemini'::text                         AS source,
+        event_type                             AS label,
+        coalesce(cost_usd, 0)::text            AS cost,
+        occurred_at,
+        coalesce(actor, '')                    AS detail
+      FROM marketing.marketing_events
+      WHERE cost_usd IS NOT NULL AND cost_usd > 0
+    ) all_runs
+    ORDER BY occurred_at DESC
+    LIMIT ${limit}
+  `);
+  return (r as unknown as { rows: RecentCostRun[] }).rows;
+}
+
 export type GraphNode = {
   id: string;
   type: "center" | "umbrella" | "subtopic";
