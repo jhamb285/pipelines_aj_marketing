@@ -313,6 +313,36 @@ export const marketingTopicItems = marketing.table(
   }),
 );
 
+// Phase A.1 — entity-derived subtopics under each umbrella topic. Refreshed
+// per clustering run by topic-clusterer.ts. Migration 0005.
+export const marketingTopicSubtopics = marketing.table(
+  "marketing_topic_subtopics",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    topicId: bigint("topic_id", { mode: "number" })
+      .notNull()
+      .references(() => marketingTopics.id, { onDelete: "cascade" }),
+    entityType: marketingEntityType("entity_type").notNull(),
+    entityValue: text("entity_value").notNull(), // lowercased canonical
+    displayValue: text("display_value").notNull(), // preserved case for UI
+    rank: integer("rank").notNull(),
+    itemCount: integer("item_count").notNull(),
+    rankScore: numeric("rank_score", { precision: 8, scale: 3 }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => ({
+    topicIdx: index("marketing_topic_subtopics_topic_idx").on(t.topicId),
+    entityValueIdx: index("marketing_topic_subtopics_entity_value_idx").on(
+      t.entityValue,
+    ),
+    topicEntityUniq: uniqueIndex(
+      "marketing_topic_subtopics_topic_entity_uniq",
+    ).on(t.topicId, t.entityValue),
+  }),
+);
+
 // Mirrors platform.platform_events but lives in the marketing DB (separate
 // physical Postgres). Founder dashboard later aggregates both.
 export const marketingApifyRunStatus = marketing.enum(

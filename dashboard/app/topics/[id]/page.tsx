@@ -1,11 +1,14 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Nav } from "../../../components/Nav";
+import { SubtopicChips } from "../../../components/SubtopicChips";
 import { TopicCard } from "../../../components/TopicCard";
 import { clip, fmtNum, timeAgo } from "../../../lib/format";
 import {
   getTopicById,
+  getTopicItemsForSubtopic,
   getTopicItemsGrouped,
+  type SubtopicRow,
   type TopicExampleItem,
 } from "../../../lib/queries";
 
@@ -27,17 +30,32 @@ const SOURCE_FAMILY: Record<string, string> = {
 
 export default async function TopicDetailPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ id: string }>;
+  searchParams: Promise<{ subtopic?: string }>;
 }) {
   const { id } = await params;
+  const sp = await searchParams;
   const idOrSlug = /^\d+$/.test(id) ? parseInt(id, 10) : id;
 
   const topic = await getTopicById(idOrSlug);
   if (!topic) notFound();
 
-  const grouped = await getTopicItemsGrouped(topic.id);
-  const sources = Object.keys(grouped).sort();
+  const subtopicFilter = sp.subtopic?.trim() || null;
+  const matchedSubtopic = subtopicFilter
+    ? topic.subtopics.find(
+        (s) => s.entity_value === subtopicFilter.toLowerCase() ||
+               s.display_value === subtopicFilter,
+      ) ?? null
+    : null;
+
+  // If filtered, show only items mentioning the subtopic; else group by source.
+  const filteredItems = subtopicFilter
+    ? await getTopicItemsForSubtopic(topic.id, subtopicFilter)
+    : null;
+  const grouped = subtopicFilter ? null : await getTopicItemsGrouped(topic.id);
+  const sources = grouped ? Object.keys(grouped).sort() : [];
 
   return (
     <>
@@ -49,20 +67,94 @@ export default async function TopicDetailPage({
 
         <TopicCard topic={topic} variant="hero" />
 
-        <Angles topic={topic} />
+        <SubtopicSection
+          subtopics={topic.subtopics}
+          topicSlug={topic.slug}
+          activeFilter={matchedSubtopic ?? (subtopicFilter ? { display_value: subtopicFilter, entity_value: subtopicFilter, item_count: 0 } : null) }
+        />
+
+        {!subtopicFilter && <Angles topic={topic} />}
 
         <section>
           <h2 className="text-sm font-semibold text-zinc-300 uppercase tracking-wider mb-3">
-            Items in this topic — grouped by source
+            {subtopicFilter ? (
+              <>
+                Items mentioning{" "}
+                <span className="text-blue-300">"{matchedSubtopic?.display_value ?? subtopicFilter}"</span>
+                <span className="text-zinc-600 normal-case font-normal ml-2">
+                  ({filteredItems?.length ?? 0} of {topic.item_count})
+                </span>
+              </>
+            ) : (
+              "Items in this topic — grouped by source"
+            )}
           </h2>
-          <div className="space-y-6">
-            {sources.map((src) => (
-              <SourceGroup key={src} slug={src} items={grouped[src]!} />
-            ))}
-          </div>
+          {subtopicFilter ? (
+            <FilteredItemList items={filteredItems ?? []} />
+          ) : (
+            <div className="space-y-6">
+              {sources.map((src) => (
+                <SourceGroup key={src} slug={src} items={grouped![src]!} />
+              ))}
+            </div>
+          )}
         </section>
       </main>
     </>
+  );
+}
+
+function SubtopicSection({
+  subtopics,
+  topicSlug,
+  activeFilter,
+}: {
+  subtopics: SubtopicRow[];
+  topicSlug: string;
+  activeFilter: { display_value: string; entity_value: string; item_count: number } | null;
+}) {
+  if (subtopics.length === 0 && !activeFilter) return null;
+  return (
+    <section className="border border-zinc-800 rounded-md p-4 bg-zinc-950/30">
+      <div className="flex items-baseline justify-between mb-2">
+        <div className="text-xs uppercase tracking-wider text-zinc-500">
+          Subtopics — specific named entities in this topic
+        </div>
+        {activeFilter && (
+          <Link
+            href={`/topics/${topicSlug}`}
+            className="text-xs text-zinc-500 hover:text-zinc-200"
+          >
+            ✕ clear filter
+          </Link>
+        )}
+      </div>
+      {activeFilter && (
+        <div className="text-sm text-blue-300 mb-3">
+          Filtering to items mentioning <strong>{activeFilter.display_value}</strong>
+        </div>
+      )}
+      <SubtopicChips subtopics={subtopics} topicSlug={topicSlug} max={20} />
+    </section>
+  );
+}
+
+function FilteredItemList({ items }: { items: TopicExampleItem[] }) {
+  if (items.length === 0) {
+    return (
+      <div className="border border-zinc-800 rounded-md p-8 text-center text-sm text-zinc-500">
+        No items in this topic match the subtopic filter.
+      </div>
+    );
+  }
+  return (
+    <div className="border border-zinc-800 rounded-md overflow-hidden">
+      <ul className="divide-y divide-zinc-900/60">
+        {items.map((item) => (
+          <ItemRow key={item.raw_item_id} item={item} />
+        ))}
+      </ul>
+    </div>
   );
 }
 
