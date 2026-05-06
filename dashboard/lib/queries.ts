@@ -416,6 +416,223 @@ export async function getGithubGrowingWeek(limit = 200): Promise<GithubGrowthRow
   return (r as unknown as { rows: GithubGrowthRow[] }).rows;
 }
 
+// ─── Topics (Phase A) ───────────────────────────────────────────────────
+
+export type TopicRow = {
+  id: number;
+  run_id: number;
+  name: string;
+  slug: string;
+  blurb: string | null;
+  velocity_24h: number;
+  velocity_7d: number;
+  source_spread: number;
+  source_slugs: string[];
+  stage: "emerging" | "building" | "peaked" | "fading";
+  item_count: number;
+  kol_count: number;
+  top_kol_ids: number[];
+  first_seen_at: Date;
+  last_seen_at: Date;
+  created_at: Date;
+  daily_score?: string | number;
+};
+
+export type TopicWithExamples = TopicRow & {
+  examples: TopicExampleItem[];
+  top_kols: { id: number; name: string; tier: number | null }[];
+};
+
+export type TopicExampleItem = {
+  raw_item_id: number;
+  title: string | null;
+  body_excerpt: string | null;
+  source_slug: string;
+  source_tier: number;
+  author_handle: string | null;
+  external_url: string | null;
+  published_at: Date | null;
+  engagement: number;
+  kol_name: string | null;
+};
+
+export type TopicRunInfo = {
+  id: number;
+  started_at: Date;
+  completed_at: Date | null;
+  status: string;
+  item_count: number;
+  topic_count: number;
+  cost_usd: string | null;
+  is_active: boolean;
+};
+
+export async function getActiveTopicRun(): Promise<TopicRunInfo | null> {
+  const r = await db.execute(sql`
+    SELECT id, started_at, completed_at, status, item_count, topic_count,
+           cost_usd, is_active
+    FROM marketing.marketing_topic_runs
+    WHERE is_active = true
+    ORDER BY id DESC
+    LIMIT 1
+  `);
+  const rows = (r as unknown as { rows: TopicRunInfo[] }).rows;
+  return rows[0] ?? null;
+}
+
+export async function listTopics(opts: {
+  stage?: "emerging" | "building" | "peaked" | "fading";
+  minSpread?: number;
+  sort?: "velocity" | "items" | "freshness" | "score";
+  limit?: number;
+} = {}): Promise<TopicRow[]> {
+  const conditions = [sql`1=1`];
+  if (opts.stage) conditions.push(sql`stage = ${opts.stage}`);
+  if (opts.minSpread != null) conditions.push(sql`source_spread >= ${opts.minSpread}`);
+  const where = conditions.reduce((acc, c, i) => (i === 0 ? c : sql`${acc} AND ${c}`));
+
+  const orderBy =
+    opts.sort === "items"
+      ? sql`item_count DESC`
+      : opts.sort === "freshness"
+        ? sql`last_seen_at DESC`
+        : opts.sort === "score"
+          ? sql`daily_score DESC`
+          : sql`velocity_24h DESC, item_count DESC`;
+
+  const limit = opts.limit ?? 200;
+
+  const r = await db.execute(sql`
+    SELECT id, run_id, name, slug, blurb, velocity_24h, velocity_7d,
+           source_spread, source_slugs, stage, item_count, kol_count,
+           top_kol_ids, first_seen_at, last_seen_at, created_at,
+           ${opts.sort === "score" ? sql`daily_score` : sql`NULL::numeric AS daily_score`}
+    FROM ${opts.sort === "score" ? sql`marketing.v_topics_daily_brief` : sql`marketing.v_topics_active`}
+    WHERE ${where}
+    ORDER BY ${orderBy}
+    LIMIT ${limit}
+  `);
+  return (r as unknown as { rows: TopicRow[] }).rows;
+}
+
+async function getTopicExamples(topicId: number, n = 3): Promise<TopicExampleItem[]> {
+  const r = await db.execute(sql`
+    SELECT
+      v.raw_item_id,
+      v.title,
+      coalesce(left(v.body, 280), '') AS body_excerpt,
+      v.source_slug,
+      v.source_tier,
+      v.author_handle,
+      v.external_url,
+      v.published_at,
+      coalesce(
+        (v.metrics->>'likes')::int,
+        (v.metrics->>'points')::int,
+        (v.metrics->>'engagement')::int,
+        0
+      ) AS engagement,
+      v.kol_name
+    FROM marketing.v_topic_items_full v
+    WHERE v.topic_id = ${topicId}
+    ORDER BY engagement DESC NULLS LAST, v.published_at DESC NULLS LAST
+    LIMIT ${n}
+  `);
+  return (r as unknown as { rows: TopicExampleItem[] }).rows;
+}
+
+async function getTopicTopKols(topKolIds: number[]) {
+  const ids = topKolIds.map(Number).filter(Number.isFinite);
+  if (ids.length === 0) return [];
+  // Drizzle spreads array bindings into separate params — `ANY($1)` becomes
+  // `ANY(($1,$2,$3))` which is invalid. Use IN with a sql.join list instead.
+  const idList = sql.join(
+    ids.map((id) => sql`${id}`),
+    sql`, `,
+  );
+  const r = await db.execute(sql`
+    SELECT id, display_name AS name, tier
+    FROM marketing.marketing_kols
+    WHERE id IN (${idList})
+    ORDER BY tier NULLS LAST, display_name
+  `);
+  return (r as unknown as { rows: { id: number; name: string; tier: number | null }[] }).rows;
+}
+
+export async function getDailyBrief(): Promise<{
+  top: TopicWithExamples | null;
+  runners: TopicWithExamples[];
+}> {
+  const topics = await listTopics({ sort: "score", limit: 6 });
+  if (topics.length === 0) return { top: null, runners: [] };
+  const enriched = await Promise.all(
+    topics.map(async (t) => {
+      const [examples, top_kols] = await Promise.all([
+        getTopicExamples(t.id, 3),
+        getTopicTopKols(t.top_kol_ids),
+      ]);
+      return { ...t, examples, top_kols };
+    }),
+  );
+  return { top: enriched[0]!, runners: enriched.slice(1, 6) };
+}
+
+export async function getTopicById(idOrSlug: number | string): Promise<TopicWithExamples | null> {
+  const condition =
+    typeof idOrSlug === "number"
+      ? sql`id = ${idOrSlug}`
+      : sql`slug = ${idOrSlug}`;
+  const r = await db.execute(sql`
+    SELECT id, run_id, name, slug, blurb, velocity_24h, velocity_7d,
+           source_spread, source_slugs, stage, item_count, kol_count,
+           top_kol_ids, first_seen_at, last_seen_at, created_at
+    FROM marketing.v_topics_active
+    WHERE ${condition}
+    LIMIT 1
+  `);
+  const rows = (r as unknown as { rows: TopicRow[] }).rows;
+  const t = rows[0];
+  if (!t) return null;
+  const [examples, top_kols] = await Promise.all([
+    getTopicExamples(t.id, 50),
+    getTopicTopKols(t.top_kol_ids),
+  ]);
+  return { ...t, examples, top_kols };
+}
+
+export type TopicItemsBySource = Record<string, TopicExampleItem[]>;
+
+export async function getTopicItemsGrouped(topicId: number): Promise<TopicItemsBySource> {
+  const r = await db.execute(sql`
+    SELECT
+      v.raw_item_id,
+      v.title,
+      coalesce(left(v.body, 280), '') AS body_excerpt,
+      v.source_slug,
+      v.source_tier,
+      v.author_handle,
+      v.external_url,
+      v.published_at,
+      coalesce(
+        (v.metrics->>'likes')::int,
+        (v.metrics->>'points')::int,
+        (v.metrics->>'engagement')::int,
+        0
+      ) AS engagement,
+      v.kol_name
+    FROM marketing.v_topic_items_full v
+    WHERE v.topic_id = ${topicId}
+    ORDER BY v.source_slug, engagement DESC NULLS LAST
+  `);
+  const rows = (r as unknown as { rows: TopicExampleItem[] }).rows;
+  const out: TopicItemsBySource = {};
+  for (const row of rows) {
+    if (!out[row.source_slug]) out[row.source_slug] = [];
+    out[row.source_slug]!.push(row);
+  }
+  return out;
+}
+
 export type ConceptRow = { entity_value: string; mentions: number };
 
 export async function topEntities(

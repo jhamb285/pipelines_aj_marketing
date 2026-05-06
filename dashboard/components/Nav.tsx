@@ -1,7 +1,16 @@
 import Link from "next/link";
 
-export function Nav({ active }: { active: "dashboard" | "items" | "kols" | "concepts" | "repos" }) {
-  const link = (k: string, href: string, label: string) =>
+type ActiveKey =
+  | "brief"
+  | "topics"
+  | "items"
+  | "kols"
+  | "concepts"
+  | "repos"
+  | "system";
+
+export function Nav({ active }: { active: ActiveKey }) {
+  const link = (k: ActiveKey) =>
     `${active === k ? "text-zinc-100 border-zinc-200" : "text-zinc-500 hover:text-zinc-300 border-transparent"} px-3 py-2 border-b-2 text-sm`;
 
   return (
@@ -10,11 +19,13 @@ export function Nav({ active }: { active: "dashboard" | "items" | "kols" | "conc
         <Link href="/" className="font-semibold mr-6 text-zinc-100">
           marketing<span className="text-zinc-500">/</span>trend-ideation
         </Link>
-        <Link href="/" className={link("dashboard", "/", "Dashboard")}>Dashboard</Link>
-        <Link href="/items" className={link("items", "/items", "Items")}>Items</Link>
-        <Link href="/kols" className={link("kols", "/kols", "KOLs")}>KOLs</Link>
-        <Link href="/concepts" className={link("concepts", "/concepts", "Concepts")}>Concepts</Link>
-        <Link href="/repos" className={link("repos", "/repos", "Repos")}>Repos</Link>
+        <Link href="/" className={link("brief")}>Daily Brief</Link>
+        <Link href="/topics" className={link("topics")}>Topics</Link>
+        <Link href="/items" className={link("items")}>Items</Link>
+        <Link href="/kols" className={link("kols")}>KOLs</Link>
+        <Link href="/concepts" className={link("concepts")}>Concepts</Link>
+        <Link href="/repos" className={link("repos")}>Repos</Link>
+        <Link href="/system" className={link("system") + " ml-auto text-zinc-600"}>System</Link>
       </div>
     </header>
   );

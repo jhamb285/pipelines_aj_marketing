@@ -240,6 +240,79 @@ export const marketingEmbeddings = marketing.table("marketing_embeddings", {
     .defaultNow(),
 });
 
+// Topic discovery — clusters of raw items into named topics. Migration 0004.
+// Each clustering run produces a fresh set of topics; only one run is active
+// at a time. Old topics from prior runs are kept for revert capability.
+export const marketingTopicRuns = marketing.table("marketing_topic_runs", {
+  id: bigserial("id", { mode: "number" }).primaryKey(),
+  startedAt: timestamp("started_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+  completedAt: timestamp("completed_at", { withTimezone: true }),
+  status: text("status").notNull().default("running"),
+  itemCount: integer("item_count").notNull().default(0),
+  topicCount: integer("topic_count").notNull().default(0),
+  costUsd: numeric("cost_usd", { precision: 10, scale: 4 }),
+  errorMessage: text("error_message"),
+  isActive: boolean("is_active").notNull().default(false),
+});
+
+export const marketingTopics = marketing.table(
+  "marketing_topics",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    runId: bigint("run_id", { mode: "number" })
+      .notNull()
+      .references(() => marketingTopicRuns.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    slug: text("slug").notNull(),
+    blurb: text("blurb"),
+    velocity24h: integer("velocity_24h").notNull().default(0),
+    velocity7d: integer("velocity_7d").notNull().default(0),
+    sourceSpread: integer("source_spread").notNull().default(0),
+    sourceSlugs: text("source_slugs")
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
+    stage: text("stage").notNull().default("emerging"),
+    itemCount: integer("item_count").notNull().default(0),
+    kolCount: integer("kol_count").notNull().default(0),
+    topKolIds: integer("top_kol_ids")
+      .array()
+      .notNull()
+      .default(sql`'{}'::integer[]`),
+    firstSeenAt: timestamp("first_seen_at", { withTimezone: true }).notNull(),
+    lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => ({
+    runIdx: index("marketing_topics_run_idx").on(t.runId),
+    slugIdx: index("marketing_topics_slug_idx").on(t.slug),
+    velocityIdx: index("marketing_topics_velocity_idx").on(
+      t.velocity24h.desc(),
+    ),
+  }),
+);
+
+export const marketingTopicItems = marketing.table(
+  "marketing_topic_items",
+  {
+    topicId: bigint("topic_id", { mode: "number" })
+      .notNull()
+      .references(() => marketingTopics.id, { onDelete: "cascade" }),
+    rawItemId: bigint("raw_item_id", { mode: "number" })
+      .notNull()
+      .references(() => marketingRawItems.id, { onDelete: "cascade" }),
+    score: numeric("score", { precision: 4, scale: 3 }),
+  },
+  (t) => ({
+    pk: primaryKey({ columns: [t.topicId, t.rawItemId] }),
+    rawItemIdx: index("marketing_topic_items_raw_item_idx").on(t.rawItemId),
+  }),
+);
+
 // Mirrors platform.platform_events but lives in the marketing DB (separate
 // physical Postgres). Founder dashboard later aggregates both.
 export const marketingApifyRunStatus = marketing.enum(
