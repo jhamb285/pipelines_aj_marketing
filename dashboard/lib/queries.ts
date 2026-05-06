@@ -85,6 +85,7 @@ export type ItemRow = {
 };
 
 export type SortKey = "published" | "likes";
+export type HnTrack = "firehose" | "ai_news" | "show_hn_github";
 
 export type ItemFilters = {
   source?: string;
@@ -93,6 +94,7 @@ export type ItemFilters = {
   excludeRetweets?: boolean;
   relevantOnly?: boolean;
   leadOnly?: boolean;
+  hnTrack?: HnTrack;
   sort?: SortKey;
   page?: number;
   pageSize?: number;
@@ -113,6 +115,7 @@ export async function listItems(f: ItemFilters): Promise<{
   if (f.excludeRetweets) conditions.push(sql`coalesce((ri.payload->>'isRetweet')::bool, false) IS FALSE`);
   if (f.relevantOnly) conditions.push(sql`ri.is_relevant = true`);
   if (f.leadOnly) conditions.push(sql`ri.is_lead_signal = true`);
+  if (f.hnTrack) conditions.push(sql`ri.metrics->>'hn_track' = ${f.hnTrack}`);
 
   const whereClause = conditions.reduce((acc, c, i) => (i === 0 ? c : sql`${acc} AND ${c}`));
 

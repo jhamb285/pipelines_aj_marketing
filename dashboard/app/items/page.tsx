@@ -2,14 +2,25 @@ import Link from "next/link";
 import { AnalyzeVideoButton } from "../../components/AnalyzeVideoButton";
 import { Nav } from "../../components/Nav";
 import { clip, fmtNum, timeAgo } from "../../lib/format";
-import { listItems } from "../../lib/queries";
+import { listItems, type HnTrack } from "../../lib/queries";
 
 export const dynamic = "force-dynamic";
+
+const HN_TRACK_OPTIONS: { key: HnTrack; label: string; tone: string }[] = [
+  { key: "ai_news", label: "AI news (24h)", tone: "text-emerald-300 border-emerald-500/40 bg-emerald-500/10" },
+  { key: "show_hn_github", label: "Show HN repos (7d)", tone: "text-blue-300 border-blue-500/40 bg-blue-500/10" },
+  { key: "firehose", label: "Firehose (lead-mining)", tone: "text-zinc-300 border-zinc-600 bg-zinc-800/50" },
+];
+
+function parseHnTrack(raw: string | undefined): HnTrack | undefined {
+  if (raw === "ai_news" || raw === "show_hn_github" || raw === "firehose") return raw;
+  return undefined;
+}
 
 export default async function ItemsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ source?: string; kol?: string; q?: string; page?: string; rt?: string; relevant?: string; lead?: string; sort?: string }>;
+  searchParams: Promise<{ source?: string; kol?: string; q?: string; page?: string; rt?: string; relevant?: string; lead?: string; sort?: string; hn_track?: string }>;
 }) {
   const sp = await searchParams;
   const page = sp.page ? parseInt(sp.page, 10) : 1;
@@ -17,6 +28,7 @@ export default async function ItemsPage({
   const relevantOnly = sp.relevant === "1";
   const leadOnly = sp.lead === "1";
   const sort = sp.sort === "likes" ? "likes" : "published";
+  const hnTrack = parseHnTrack(sp.hn_track);
 
   const { rows, total } = await listItems({
     source: sp.source,
@@ -25,6 +37,7 @@ export default async function ItemsPage({
     excludeRetweets,
     relevantOnly,
     leadOnly,
+    hnTrack,
     sort,
     page,
     pageSize: 30,
@@ -40,6 +53,7 @@ export default async function ItemsPage({
     if (sp.rt === "1") next.set("rt", "1");
     if (sp.relevant === "1") next.set("relevant", "1");
     if (sp.lead === "1") next.set("lead", "1");
+    if (hnTrack) next.set("hn_track", hnTrack);
     if (sp.sort === "likes") next.set("sort", "likes");
     if (page > 1) next.set("page", String(page));
     for (const [k, v] of Object.entries(overrides)) {
@@ -121,7 +135,7 @@ export default async function ItemsPage({
           </select>
           {!excludeRetweets ? <input type="hidden" name="rt" value="1" /> : null}
           <button className="px-3 py-1.5 bg-zinc-100 text-zinc-900 rounded text-sm">Apply</button>
-          {(sp.source || sp.kol || sp.q) && (
+          {(sp.source || sp.kol || sp.q || hnTrack) && (
             <Link
               href="/items"
               className="px-3 py-1.5 border border-zinc-800 rounded text-sm text-zinc-300"
@@ -130,6 +144,37 @@ export default async function ItemsPage({
             </Link>
           )}
         </form>
+
+        {/* HN track chips — only meaningful when source is hn (or unfiltered) */}
+        {(!sp.source || sp.source === "hn") && (
+          <div className="flex items-center gap-2 text-xs flex-wrap">
+            <span className="text-zinc-600 uppercase tracking-wider mr-1">HN track:</span>
+            {HN_TRACK_OPTIONS.map((opt) => {
+              const active = hnTrack === opt.key;
+              return (
+                <Link
+                  key={opt.key}
+                  href={linkBase({ hn_track: active ? undefined : opt.key, page: undefined })}
+                  className={
+                    "inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border " +
+                    (active ? opt.tone : "text-zinc-500 border-zinc-800 hover:text-zinc-300")
+                  }
+                >
+                  {active && <span>✓</span>}
+                  {opt.label}
+                </Link>
+              );
+            })}
+            {hnTrack && (
+              <Link
+                href={linkBase({ hn_track: undefined, page: undefined })}
+                className="text-zinc-600 hover:text-zinc-300 ml-1"
+              >
+                ✕ clear track
+              </Link>
+            )}
+          </div>
+        )}
 
         <div className="border border-zinc-800 rounded-md overflow-x-auto">
           <table className="w-full min-w-[1200px] text-sm">
@@ -149,10 +194,21 @@ export default async function ItemsPage({
             <tbody>
               {rows.map((r) => {
                 const m = r.metrics as
-                  | { likes?: number; points?: number; story_id?: number; story_title?: string; type?: string }
+                  | {
+                      likes?: number;
+                      points?: number;
+                      story_id?: number;
+                      story_title?: string;
+                      type?: string;
+                      hn_track?: HnTrack;
+                      github_repo?: string;
+                      num_comments?: number;
+                    }
                   | null;
                 const likes = m?.likes ?? m?.points ?? null;
                 const isHnComment = m?.type === "comment";
+                const hnTrackTag = m?.hn_track;
+                const githubRepo = m?.github_repo;
                 return (
                   <tr key={r.id} className="border-t border-zinc-800/60 hover:bg-zinc-900/30 align-top">
                     <td className="px-4 py-2">
@@ -168,7 +224,33 @@ export default async function ItemsPage({
                         )}
                       </div>
                     </td>
-                    <td className="px-3 py-2 font-mono text-xs text-zinc-400">{r.source_slug}</td>
+                    <td className="px-3 py-2 font-mono text-xs text-zinc-400">
+                      <div>{r.source_slug}</div>
+                      {hnTrackTag && hnTrackTag !== "firehose" && (
+                        <Link
+                          href={linkBase({ hn_track: hnTrackTag, page: undefined })}
+                          className={
+                            "inline-block mt-1 px-1.5 py-0.5 text-[10px] rounded border " +
+                            (hnTrackTag === "ai_news"
+                              ? "text-emerald-300 border-emerald-500/40 bg-emerald-500/10"
+                              : "text-blue-300 border-blue-500/40 bg-blue-500/10")
+                          }
+                        >
+                          {hnTrackTag === "ai_news" ? "ai news" : "show hn"}
+                        </Link>
+                      )}
+                      {githubRepo && (
+                        <a
+                          href={`https://github.com/${githubRepo}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="block mt-1 text-[10px] text-zinc-300 hover:text-zinc-100 truncate max-w-[140px]"
+                          title={githubRepo}
+                        >
+                          ↗ {githubRepo}
+                        </a>
+                      )}
+                    </td>
                     <td className="px-3 py-2 text-zinc-300">
                       {r.kol_name ? (
                         <Link href={`/items?kol=${r.kol_id}`} className="hover:text-zinc-100">
