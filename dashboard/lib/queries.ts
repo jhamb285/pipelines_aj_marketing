@@ -270,6 +270,83 @@ export async function listKols(): Promise<KolWithStats[]> {
   return (r as unknown as { rows: KolWithStats[] }).rows;
 }
 
+export type GraphNode = {
+  id: string;
+  type: "center" | "umbrella" | "subtopic";
+  label: string;
+  data: {
+    slug?: string;
+    parent_topic_slug?: string;
+    item_count?: number;
+    stage?: string;
+    entity_type?: "person" | "company" | "product" | "concept";
+    entity_value?: string;
+  };
+};
+
+export type GraphEdge = {
+  id: string;
+  source: string;
+  target: string;
+};
+
+export async function getTopicGraph(opts: {
+  detail: boolean;
+  topUmbrellas?: number;
+  subtopicsPerUmbrella?: number;
+}): Promise<{ nodes: GraphNode[]; edges: GraphEdge[] }> {
+  const detail = opts.detail;
+  const N = detail ? (opts.topUmbrellas ?? 12) : 200; // 200 = effectively all
+  const M = opts.subtopicsPerUmbrella ?? 5;
+
+  const topics = await listTopics({ sort: "score", limit: N });
+  const nodes: GraphNode[] = [];
+  const edges: GraphEdge[] = [];
+
+  nodes.push({
+    id: "center",
+    type: "center",
+    label: `Trends · ${topics.length} topics`,
+    data: {},
+  });
+
+  for (const t of topics) {
+    const uid = `t${t.id}`;
+    nodes.push({
+      id: uid,
+      type: "umbrella",
+      label: t.name,
+      data: { slug: t.slug, item_count: t.item_count, stage: t.stage },
+    });
+    edges.push({ id: `e-center-${uid}`, source: "center", target: uid });
+  }
+
+  if (detail && topics.length > 0) {
+    const subtopicsMap = await getSubtopicsForTopics(topics.map((t) => t.id));
+    for (const t of topics) {
+      const subs = (subtopicsMap.get(t.id) ?? []).slice(0, M);
+      const uid = `t${t.id}`;
+      for (const s of subs) {
+        const sid = `s${s.id}`;
+        nodes.push({
+          id: sid,
+          type: "subtopic",
+          label: s.display_value,
+          data: {
+            parent_topic_slug: t.slug,
+            entity_type: s.entity_type,
+            entity_value: s.entity_value,
+            item_count: s.item_count,
+          },
+        });
+        edges.push({ id: `e-${uid}-${sid}`, source: uid, target: sid });
+      }
+    }
+  }
+
+  return { nodes, edges };
+}
+
 export type FlagCounts = {
   relevant_7d: number;
   lead_signal_7d: number;
@@ -438,9 +515,20 @@ export type TopicRow = {
   daily_score?: string | number;
 };
 
+export type SubtopicRow = {
+  id: number;
+  topic_id: number;
+  entity_type: "person" | "company" | "product" | "concept";
+  entity_value: string;
+  display_value: string;
+  rank: number;
+  item_count: number;
+};
+
 export type TopicWithExamples = TopicRow & {
   examples: TopicExampleItem[];
   top_kols: { id: number; name: string; tier: number | null }[];
+  subtopics: SubtopicRow[];
 };
 
 export type TopicExampleItem = {
@@ -541,6 +629,39 @@ async function getTopicExamples(topicId: number, n = 3): Promise<TopicExampleIte
   return (r as unknown as { rows: TopicExampleItem[] }).rows;
 }
 
+export async function getSubtopicsForTopic(topicId: number, limit = 8): Promise<SubtopicRow[]> {
+  const r = await db.execute(sql`
+    SELECT id, topic_id, entity_type, entity_value, display_value, rank, item_count
+    FROM marketing.marketing_topic_subtopics
+    WHERE topic_id = ${topicId}
+    ORDER BY rank
+    LIMIT ${limit}
+  `);
+  return (r as unknown as { rows: SubtopicRow[] }).rows;
+}
+
+export async function getSubtopicsForTopics(topicIds: number[]): Promise<Map<number, SubtopicRow[]>> {
+  if (topicIds.length === 0) return new Map();
+  const idList = sql.join(
+    topicIds.map((id) => sql`${id}`),
+    sql`, `,
+  );
+  const r = await db.execute(sql`
+    SELECT id, topic_id, entity_type, entity_value, display_value, rank, item_count
+    FROM marketing.marketing_topic_subtopics
+    WHERE topic_id IN (${idList})
+    ORDER BY topic_id, rank
+  `);
+  const rows = (r as unknown as { rows: SubtopicRow[] }).rows;
+  const map = new Map<number, SubtopicRow[]>();
+  for (const row of rows) {
+    const tid = Number(row.topic_id);
+    if (!map.has(tid)) map.set(tid, []);
+    map.get(tid)!.push(row);
+  }
+  return map;
+}
+
 async function getTopicTopKols(topKolIds: number[]) {
   const ids = topKolIds.map(Number).filter(Number.isFinite);
   if (ids.length === 0) return [];
@@ -565,13 +686,19 @@ export async function getDailyBrief(): Promise<{
 }> {
   const topics = await listTopics({ sort: "score", limit: 6 });
   if (topics.length === 0) return { top: null, runners: [] };
+  const subtopicsMap = await getSubtopicsForTopics(topics.map((t) => t.id));
   const enriched = await Promise.all(
     topics.map(async (t) => {
       const [examples, top_kols] = await Promise.all([
         getTopicExamples(t.id, 3),
         getTopicTopKols(t.top_kol_ids),
       ]);
-      return { ...t, examples, top_kols };
+      return {
+        ...t,
+        examples,
+        top_kols,
+        subtopics: subtopicsMap.get(t.id) ?? [],
+      };
     }),
   );
   return { top: enriched[0]!, runners: enriched.slice(1, 6) };
@@ -593,11 +720,46 @@ export async function getTopicById(idOrSlug: number | string): Promise<TopicWith
   const rows = (r as unknown as { rows: TopicRow[] }).rows;
   const t = rows[0];
   if (!t) return null;
-  const [examples, top_kols] = await Promise.all([
+  const [examples, top_kols, subtopics] = await Promise.all([
     getTopicExamples(t.id, 50),
     getTopicTopKols(t.top_kol_ids),
+    getSubtopicsForTopic(t.id, 8),
   ]);
-  return { ...t, examples, top_kols };
+  return { ...t, examples, top_kols, subtopics };
+}
+
+export async function getTopicItemsForSubtopic(
+  topicId: number,
+  subtopicEntityValue: string,
+): Promise<TopicExampleItem[]> {
+  // Items in this topic that mention the given entity (case-insensitive).
+  const r = await db.execute(sql`
+    SELECT
+      v.raw_item_id,
+      v.title,
+      coalesce(left(v.body, 280), '') AS body_excerpt,
+      v.source_slug,
+      v.source_tier,
+      v.author_handle,
+      v.external_url,
+      v.published_at,
+      coalesce(
+        (v.metrics->>'likes')::int,
+        (v.metrics->>'points')::int,
+        (v.metrics->>'engagement')::int,
+        0
+      ) AS engagement,
+      v.kol_name
+    FROM marketing.v_topic_items_full v
+    JOIN marketing.marketing_extracted_entities e
+      ON e.raw_item_id = v.raw_item_id
+     AND lower(e.entity_value) = lower(${subtopicEntityValue})
+    WHERE v.topic_id = ${topicId}
+    GROUP BY v.raw_item_id, v.title, v.body, v.source_slug, v.source_tier,
+             v.author_handle, v.external_url, v.published_at, v.metrics, v.kol_name
+    ORDER BY engagement DESC NULLS LAST, v.published_at DESC NULLS LAST
+  `);
+  return (r as unknown as { rows: TopicExampleItem[] }).rows;
 }
 
 export type TopicItemsBySource = Record<string, TopicExampleItem[]>;

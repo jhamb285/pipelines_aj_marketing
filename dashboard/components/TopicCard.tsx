@@ -1,6 +1,7 @@
 import Link from "next/link";
-import type { TopicWithExamples, TopicRow } from "../lib/queries";
+import type { SubtopicRow, TopicWithExamples, TopicRow } from "../lib/queries";
 import { fmtNum, timeAgo, clip } from "../lib/format";
+import { SubtopicChips } from "./SubtopicChips";
 
 type Variant = "hero" | "compact" | "list";
 
@@ -36,6 +37,8 @@ export function TopicCard({
     "examples" in topic ? (topic as TopicWithExamples).examples : [];
   const topKols =
     "top_kols" in topic ? (topic as TopicWithExamples).top_kols : [];
+  const subtopics: SubtopicRow[] =
+    "subtopics" in topic ? (topic as TopicWithExamples).subtopics ?? [] : [];
 
   if (variant === "hero") {
     return (
@@ -54,6 +57,7 @@ export function TopicCard({
                 {topic.blurb}
               </p>
             )}
+            <SubtopicChips subtopics={subtopics} topicSlug={topic.slug} max={8} />
           </div>
           <Velocity v={topic.velocity_24h} />
         </div>
@@ -112,6 +116,7 @@ export function TopicCard({
             <span className="text-zinc-400">{topic.kol_count} KOL{topic.kol_count > 1 ? "s" : ""}</span>
           )}
         </div>
+        <SubtopicChips subtopics={subtopics} topicSlug={topic.slug} max={5} size="xs" />
       </Link>
     );
   }

@@ -3,6 +3,7 @@ import Link from "next/link";
 type ActiveKey =
   | "brief"
   | "topics"
+  | "map"
   | "items"
   | "kols"
   | "concepts"
@@ -21,6 +22,7 @@ export function Nav({ active }: { active: ActiveKey }) {
         </Link>
         <Link href="/" className={link("brief")}>Daily Brief</Link>
         <Link href="/topics" className={link("topics")}>Topics</Link>
+        <Link href="/topics/map" className={link("map")}>Map</Link>
         <Link href="/items" className={link("items")}>Items</Link>
         <Link href="/kols" className={link("kols")}>KOLs</Link>
         <Link href="/concepts" className={link("concepts")}>Concepts</Link>

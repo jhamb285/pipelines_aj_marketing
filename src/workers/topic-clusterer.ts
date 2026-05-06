@@ -314,6 +314,108 @@ async function persistTopics(
   return topicsWritten;
 }
 
+// Phase A.1 — derive subtopics for every topic in a run from extracted entities.
+// Reuses marketing.marketing_extracted_entities; adds zero LLM cost.
+//
+// For each topic in the run:
+//   1. Get all entities mentioned in items belonging to that topic
+//      (case-insensitive grouping, min 2 distinct items)
+//   2. For each entity, count how many *other* topics in the same run
+//      surfaced it — used as a specificity penalty
+//   3. Score = item_count × type_weight − 0.5 × (other_topic_count − 1)
+//   4. Insert top-8 entities by score as subtopic rows
+//
+// Type weights bias toward specific named things (products + companies)
+// over abstract concepts.
+async function persistSubtopics(runId: number): Promise<number> {
+  const result = await db.execute(sql`
+    WITH active_topics AS (
+      SELECT id AS topic_id
+      FROM marketing.marketing_topics
+      WHERE run_id = ${runId}
+    ),
+    -- entity ↔ topic occurrences, case-insensitive grouping
+    topic_entity_raw AS (
+      SELECT
+        ti.topic_id,
+        e.entity_type,
+        lower(e.entity_value)                        AS entity_value,
+        e.entity_value                                AS display_first_seen,
+        count(DISTINCT ti.raw_item_id)::int           AS item_count
+      FROM marketing.marketing_topic_items ti
+      JOIN active_topics t ON t.topic_id = ti.topic_id
+      JOIN marketing.marketing_extracted_entities e
+        ON e.raw_item_id = ti.raw_item_id
+      WHERE coalesce(trim(e.entity_value), '') <> ''
+      GROUP BY ti.topic_id, e.entity_type, lower(e.entity_value), e.entity_value
+    ),
+    -- collapse multiple display variants per (topic, entity) — pick the most-cased one
+    topic_entity AS (
+      SELECT
+        topic_id,
+        entity_type,
+        entity_value,
+        sum(item_count)::int AS item_count,
+        (array_agg(display_first_seen ORDER BY item_count DESC, length(display_first_seen) DESC))[1] AS display_value
+      FROM topic_entity_raw
+      GROUP BY topic_id, entity_type, entity_value
+    ),
+    -- specificity penalty: how many other topics in this run also surface this entity?
+    entity_topic_counts AS (
+      SELECT
+        entity_type,
+        entity_value,
+        count(DISTINCT topic_id)::int AS topic_count
+      FROM topic_entity
+      GROUP BY entity_type, entity_value
+    ),
+    scored AS (
+      SELECT
+        te.topic_id,
+        te.entity_type,
+        te.entity_value,
+        te.display_value,
+        te.item_count,
+        (
+          te.item_count::numeric *
+          CASE te.entity_type
+            WHEN 'product' THEN 1.0
+            WHEN 'company' THEN 1.0
+            WHEN 'concept' THEN 0.7
+            WHEN 'person'  THEN 0.3
+            ELSE 0.5
+          END
+          - 0.5 * (etc.topic_count - 1)
+        )::numeric(8,3) AS rank_score
+      FROM topic_entity te
+      JOIN entity_topic_counts etc
+        ON etc.entity_type = te.entity_type
+       AND etc.entity_value = te.entity_value
+      WHERE te.item_count >= 2  -- min mention floor
+    ),
+    ranked AS (
+      SELECT
+        topic_id,
+        entity_type,
+        entity_value,
+        display_value,
+        item_count,
+        rank_score,
+        row_number() OVER (PARTITION BY topic_id ORDER BY rank_score DESC, item_count DESC) AS rnk
+      FROM scored
+    )
+    INSERT INTO marketing.marketing_topic_subtopics
+      (topic_id, entity_type, entity_value, display_value, rank, item_count, rank_score)
+    SELECT topic_id, entity_type, entity_value, display_value, rnk, item_count, rank_score
+    FROM ranked
+    WHERE rnk <= 8
+    ON CONFLICT (topic_id, entity_value) DO NOTHING
+    RETURNING id
+  `);
+  const rows = (result as unknown as { rows: { id: number }[] }).rows;
+  return rows.length;
+}
+
 async function activateRun(runId: number, topicCount: number, cost: number): Promise<void> {
   // Deactivate all prior runs, then activate this one.
   await db
@@ -386,6 +488,9 @@ export async function runClusterer(daysBack = 7, limit = 1500): Promise<{
       );
     }
 
+    const subtopicsWritten = await persistSubtopics(runId);
+    console.log(`[topics] wrote ${subtopicsWritten} subtopics from existing entities`);
+
     await activateRun(runId, topicsWritten, cost);
     await emitEvent({
       eventType: "topic.cluster.success",
@@ -394,6 +499,7 @@ export async function runClusterer(daysBack = 7, limit = 1500): Promise<{
         runId,
         itemCount: items.length,
         topicCount: topicsWritten,
+        subtopicCount: subtopicsWritten,
         daysBack,
         inputTokens,
         outputTokens,
