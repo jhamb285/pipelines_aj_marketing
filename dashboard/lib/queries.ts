@@ -289,6 +289,133 @@ export async function getFlagCounts(): Promise<FlagCounts> {
   return (r as unknown as { rows: FlagCounts[] }).rows[0]!;
 }
 
+// ─── GitHub trending ─────────────────────────────────────────────────────
+
+export type GithubRepoRow = {
+  id: number;
+  full_name: string;
+  owner: string;
+  description: string | null;
+  language: string | null;
+  topics: string[] | null;
+  html_url: string;
+  created_at: Date;
+  pushed_at: Date | null;
+  archived: boolean;
+  fork: boolean;
+  matched_topic: string | null;
+  latest_date: string;
+  stars: number;
+  forks: number;
+  watchers: number;
+  open_issues: number;
+};
+
+export type GithubGrowthRow = GithubRepoRow & {
+  today_stars: number;
+  prev_stars: number;
+  today_date: string;
+  prev_date: string;
+  stars_delta: number;
+  stars_delta_pct: string | null;
+};
+
+export type GithubMeta = {
+  total_repos: number;
+  total_snapshots: number;
+  earliest_snapshot: string | null;
+  latest_snapshot: string | null;
+  has_day_history: boolean;
+  has_week_history: boolean;
+};
+
+export async function getGithubMeta(): Promise<GithubMeta> {
+  const r = await db.execute(sql`
+    WITH snap AS (
+      SELECT
+        count(*)::int AS n,
+        min(snapshot_date)::text AS earliest,
+        max(snapshot_date)::text AS latest
+      FROM marketing.marketing_github_repo_snapshots
+    )
+    SELECT
+      (SELECT count(*)::int FROM marketing.marketing_github_repos) AS total_repos,
+      n  AS total_snapshots,
+      earliest AS earliest_snapshot,
+      latest   AS latest_snapshot,
+      (SELECT EXISTS(
+         SELECT 1 FROM marketing.marketing_github_repo_snapshots s1
+         JOIN marketing.marketing_github_repo_snapshots s2 ON s1.repo_id = s2.repo_id
+         WHERE s1.snapshot_date < s2.snapshot_date
+         LIMIT 1)) AS has_day_history,
+      (SELECT EXISTS(
+         SELECT 1 FROM marketing.marketing_github_repo_snapshots s1
+         JOIN marketing.marketing_github_repo_snapshots s2 ON s1.repo_id = s2.repo_id
+         WHERE s1.snapshot_date <= s2.snapshot_date - INTERVAL '7 days'
+         LIMIT 1)) AS has_week_history
+    FROM snap
+  `);
+  return (r as unknown as { rows: GithubMeta[] }).rows[0]!;
+}
+
+export async function getGithubTopCurrent(limit = 200): Promise<GithubRepoRow[]> {
+  const r = await db.execute(sql`
+    SELECT * FROM marketing.v_github_repos_latest
+    ORDER BY stars DESC
+    LIMIT ${limit}
+  `);
+  return (r as unknown as { rows: GithubRepoRow[] }).rows;
+}
+
+export async function getGithubRecentlyCreated(limit = 200): Promise<GithubRepoRow[]> {
+  const r = await db.execute(sql`
+    SELECT * FROM marketing.v_github_recently_created
+    ORDER BY stars DESC
+    LIMIT ${limit}
+  `);
+  return (r as unknown as { rows: GithubRepoRow[] }).rows;
+}
+
+export async function getGithubGrowingDay(limit = 200): Promise<GithubGrowthRow[]> {
+  const r = await db.execute(sql`
+    SELECT g.*, r.topics, r.created_at, r.pushed_at, r.archived, r.fork,
+           r.owner, r.html_url AS repo_url,
+           (SELECT s.snapshot_date::text FROM marketing.marketing_github_repo_snapshots s
+              WHERE s.repo_id = g.repo_id ORDER BY s.snapshot_date DESC LIMIT 1) AS latest_date,
+           (SELECT s.stars FROM marketing.marketing_github_repo_snapshots s
+              WHERE s.repo_id = g.repo_id ORDER BY s.snapshot_date DESC LIMIT 1) AS stars,
+           (SELECT s.forks FROM marketing.marketing_github_repo_snapshots s
+              WHERE s.repo_id = g.repo_id ORDER BY s.snapshot_date DESC LIMIT 1) AS forks,
+           g.repo_id AS id
+    FROM marketing.v_github_growing_day g
+    JOIN marketing.marketing_github_repos r ON r.id = g.repo_id
+    WHERE g.stars_delta > 0
+    ORDER BY g.stars_delta DESC
+    LIMIT ${limit}
+  `);
+  return (r as unknown as { rows: GithubGrowthRow[] }).rows;
+}
+
+export async function getGithubGrowingWeek(limit = 200): Promise<GithubGrowthRow[]> {
+  const r = await db.execute(sql`
+    SELECT g.*, r.topics, r.created_at, r.pushed_at, r.archived, r.fork,
+           r.owner, r.html_url AS repo_url,
+           (SELECT s.snapshot_date::text FROM marketing.marketing_github_repo_snapshots s
+              WHERE s.repo_id = g.repo_id ORDER BY s.snapshot_date DESC LIMIT 1) AS latest_date,
+           (SELECT s.stars FROM marketing.marketing_github_repo_snapshots s
+              WHERE s.repo_id = g.repo_id ORDER BY s.snapshot_date DESC LIMIT 1) AS stars,
+           (SELECT s.forks FROM marketing.marketing_github_repo_snapshots s
+              WHERE s.repo_id = g.repo_id ORDER BY s.snapshot_date DESC LIMIT 1) AS forks,
+           g.repo_id AS id
+    FROM marketing.v_github_growing_week g
+    JOIN marketing.marketing_github_repos r ON r.id = g.repo_id
+    WHERE g.stars_delta > 0
+    ORDER BY g.stars_delta DESC
+    LIMIT ${limit}
+  `);
+  return (r as unknown as { rows: GithubGrowthRow[] }).rows;
+}
+
 export type ConceptRow = { entity_value: string; mentions: number };
 
 export async function topEntities(

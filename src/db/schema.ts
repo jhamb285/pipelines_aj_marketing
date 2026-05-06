@@ -12,11 +12,13 @@ import {
   bigserial,
   boolean,
   customType,
+  date,
   index,
   integer,
   jsonb,
   numeric,
   pgSchema,
+  primaryKey,
   text,
   timestamp,
   uniqueIndex,
@@ -254,6 +256,71 @@ export const marketingApifyRuns = marketing.table("marketing_apify_runs", {
   totalCostUsd: numeric("total_cost_usd", { precision: 10, scale: 4 }),
   status: marketingApifyRunStatus("status").notNull().default("running"),
 });
+
+// GitHub trending — separate from raw_items because star counts are a daily
+// time series, not unique content. Migration 0003 creates these tables.
+export const marketingGithubRepos = marketing.table(
+  "marketing_github_repos",
+  {
+    id: bigint("id", { mode: "number" }).primaryKey(),
+    fullName: text("full_name").notNull(),
+    owner: text("owner").notNull(),
+    description: text("description"),
+    homepage: text("homepage"),
+    language: text("language"),
+    topics: text("topics")
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
+    license: text("license"),
+    archived: boolean("archived").notNull().default(false),
+    fork: boolean("fork").notNull().default(false),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+    pushedAt: timestamp("pushed_at", { withTimezone: true }),
+    htmlUrl: text("html_url").notNull(),
+    matchedTopic: text("matched_topic"),
+    firstSeenAt: timestamp("first_seen_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    lastSeenAt: timestamp("last_seen_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => ({
+    fullNameUniq: uniqueIndex("marketing_github_repos_full_name_uniq").on(
+      t.fullName,
+    ),
+    matchedTopicIdx: index("marketing_github_repos_matched_topic_idx").on(
+      t.matchedTopic,
+    ),
+    createdAtIdx: index("marketing_github_repos_created_at_idx").on(
+      t.createdAt.desc(),
+    ),
+  }),
+);
+
+export const marketingGithubRepoSnapshots = marketing.table(
+  "marketing_github_repo_snapshots",
+  {
+    repoId: bigint("repo_id", { mode: "number" })
+      .notNull()
+      .references(() => marketingGithubRepos.id, { onDelete: "cascade" }),
+    snapshotDate: date("snapshot_date").notNull(),
+    stars: integer("stars").notNull(),
+    forks: integer("forks").notNull(),
+    watchers: integer("watchers").notNull(),
+    openIssues: integer("open_issues").notNull(),
+    capturedAt: timestamp("captured_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => ({
+    pk: primaryKey({ columns: [t.repoId, t.snapshotDate] }),
+    snapshotDateIdx: index("marketing_github_repo_snapshots_date_idx").on(
+      t.snapshotDate.desc(),
+    ),
+  }),
+);
 
 export const marketingEvents = marketing.table(
   "marketing_events",

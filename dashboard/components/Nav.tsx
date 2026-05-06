@@ -1,6 +1,6 @@
 import Link from "next/link";
 
-export function Nav({ active }: { active: "dashboard" | "items" | "kols" | "concepts" }) {
+export function Nav({ active }: { active: "dashboard" | "items" | "kols" | "concepts" | "repos" }) {
   const link = (k: string, href: string, label: string) =>
     `${active === k ? "text-zinc-100 border-zinc-200" : "text-zinc-500 hover:text-zinc-300 border-transparent"} px-3 py-2 border-b-2 text-sm`;
 
@@ -14,6 +14,7 @@ export function Nav({ active }: { active: "dashboard" | "items" | "kols" | "conc
         <Link href="/items" className={link("items", "/items", "Items")}>Items</Link>
         <Link href="/kols" className={link("kols", "/kols", "KOLs")}>KOLs</Link>
         <Link href="/concepts" className={link("concepts", "/concepts", "Concepts")}>Concepts</Link>
+        <Link href="/repos" className={link("repos", "/repos", "Repos")}>Repos</Link>
       </div>
     </header>
   );
