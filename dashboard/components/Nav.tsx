@@ -8,6 +8,7 @@ type ActiveKey =
   | "kols"
   | "concepts"
   | "repos"
+  | "costs"
   | "system";
 
 export function Nav({ active }: { active: ActiveKey }) {
@@ -27,6 +28,7 @@ export function Nav({ active }: { active: ActiveKey }) {
         <Link href="/kols" className={link("kols")}>KOLs</Link>
         <Link href="/concepts" className={link("concepts")}>Concepts</Link>
         <Link href="/repos" className={link("repos")}>Repos</Link>
+        <Link href="/costs" className={link("costs")}>Costs</Link>
         <Link href="/system" className={link("system") + " ml-auto text-zinc-600"}>System</Link>
       </div>
     </header>
