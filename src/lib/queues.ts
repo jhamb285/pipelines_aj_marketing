@@ -87,7 +87,8 @@ export type IngestJobName =
   | "ingest:linkedin"
   | "ingest:x_kols"
   | "ingest:x_trends"
-  | "ingest:instagram";
+  | "ingest:instagram"
+  | "ingest:instagram_reels_curated";
 
 export type IngestJobData = { sourceId: number; sourceSlug: string };
 export type ProcessJobData = { rawItemId: number };

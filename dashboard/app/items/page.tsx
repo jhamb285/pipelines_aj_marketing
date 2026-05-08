@@ -33,13 +33,14 @@ function parseRssTrack(raw: string | undefined): RssTrack | undefined {
 export default async function ItemsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ source?: string; kol?: string; q?: string; page?: string; rt?: string; relevant?: string; lead?: string; sort?: string; hn_track?: string; rss_track?: string }>;
+  searchParams: Promise<{ source?: string; kol?: string; q?: string; page?: string; rt?: string; relevant?: string; lead?: string; curated?: string; sort?: string; hn_track?: string; rss_track?: string }>;
 }) {
   const sp = await searchParams;
   const page = sp.page ? parseInt(sp.page, 10) : 1;
   const excludeRetweets = sp.rt !== "1";
   const relevantOnly = sp.relevant === "1";
   const leadOnly = sp.lead === "1";
+  const curatedOnly = sp.curated === "1";
   const sort = sp.sort === "likes" ? "likes" : "published";
   const hnTrack = parseHnTrack(sp.hn_track);
   const rssTrack = parseRssTrack(sp.rss_track);
@@ -51,6 +52,7 @@ export default async function ItemsPage({
     excludeRetweets,
     relevantOnly,
     leadOnly,
+    curatedOnly,
     hnTrack,
     rssTrack,
     sort,
@@ -68,6 +70,7 @@ export default async function ItemsPage({
     if (sp.rt === "1") next.set("rt", "1");
     if (sp.relevant === "1") next.set("relevant", "1");
     if (sp.lead === "1") next.set("lead", "1");
+    if (curatedOnly) next.set("curated", "1");
     if (hnTrack) next.set("hn_track", hnTrack);
     if (rssTrack) next.set("rss_track", rssTrack);
     if (sp.sort === "likes") next.set("sort", "likes");
@@ -88,6 +91,12 @@ export default async function ItemsPage({
             Items <span className="text-zinc-500 text-sm font-normal">— {fmtNum(total)} matching</span>
           </h1>
           <div className="text-xs flex gap-3 items-center">
+            <Link
+              href={linkBase({ curated: curatedOnly ? undefined : "1", page: undefined })}
+              className={curatedOnly ? "text-amber-300 font-semibold" : "text-zinc-500 hover:text-amber-300"}
+            >
+              {curatedOnly ? "★ curated only" : "★ curated only"}
+            </Link>
             <Link
               href={linkBase({ relevant: relevantOnly ? undefined : "1", page: undefined })}
               className={relevantOnly ? "text-green-400" : "text-zinc-500 hover:text-zinc-300"}
@@ -259,12 +268,23 @@ export default async function ItemsPage({
                 const hnTrackTag = m?.hn_track;
                 const rssTrackTag = m?.rss_track;
                 const githubRepo = m?.github_repo;
+                const hookText = (m as { hook_text?: string } | null)?.hook_text;
+                const hookRating = (m as { hook_rating?: number | null } | null)?.hook_rating;
+                const contentCategory = (m as { content_category?: string | null } | null)?.content_category;
                 // Display alias for the rss source slug.
                 const displaySlug = r.source_slug === "rss" ? "ai_news" : r.source_slug;
                 return (
                   <tr key={r.id} className="border-t border-zinc-800/60 hover:bg-zinc-900/30 align-top">
                     <td className="px-4 py-2">
-                      <div className="flex gap-1 leading-none">
+                      <div className="flex gap-1 leading-none items-center">
+                        {r.curated === true && (
+                          <span
+                            title={`Curated · ${r.curation_source ?? "manual"}`}
+                            className="text-amber-300 text-xs leading-none"
+                          >
+                            ★
+                          </span>
+                        )}
                         {r.is_relevant === true && (
                           <span title={r.relevance_reasoning ?? "Relevant"} className="inline-block w-2 h-2 rounded-full bg-green-500" />
                         )}
@@ -349,6 +369,20 @@ export default async function ItemsPage({
                         )}
                         {r.title && (
                           <div className="font-semibold mb-0.5">{clip(r.title, 90)}</div>
+                        )}
+                        {/* Curated reel hook preview */}
+                        {r.curated && hookText && (
+                          <div className="my-1 px-2 py-1.5 bg-amber-500/5 border-l-2 border-amber-500/40 rounded-r text-[12px] italic text-amber-100">
+                            &ldquo;{clip(hookText, 220)}&rdquo;
+                            {hookRating != null && hookRating > 0 && (
+                              <span className="text-amber-400 not-italic ml-2">★ {hookRating}/10</span>
+                            )}
+                          </div>
+                        )}
+                        {r.curated && contentCategory && (
+                          <div className="text-[11px] text-amber-300 mb-1">
+                            {contentCategory}
+                          </div>
                         )}
                         <div className="text-zinc-400">{clip(r.body, 200)}</div>
                       </Link>

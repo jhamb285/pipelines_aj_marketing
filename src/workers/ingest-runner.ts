@@ -10,6 +10,7 @@ import { scrapeInstagram } from "../scrapers/instagram";
 import { scrapeLinkedin } from "../scrapers/linkedin";
 import { scrapeProductHunt } from "../scrapers/product-hunt";
 import { scrapeReddit } from "../scrapers/reddit";
+import { scrapeReelsCurated } from "../scrapers/reels-curated";
 import { scrapeRss } from "../scrapers/rss";
 import { scrapeXKols } from "../scrapers/x-kols";
 import { scrapeXTrends } from "../scrapers/x-trends";
@@ -33,6 +34,7 @@ const scrapers: Record<string, Scraper> = {
   "ingest:x_kols": scrapeXKols,
   "ingest:x_trends": scrapeXTrends,
   "ingest:instagram": scrapeInstagram,
+  "ingest:instagram_reels_curated": scrapeReelsCurated,
 };
 
 async function dispatch(data: IngestJobData, jobName: string): Promise<void> {

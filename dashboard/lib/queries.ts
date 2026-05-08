@@ -79,6 +79,8 @@ export type ItemRow = {
   is_relevant: boolean | null;
   is_lead_signal: boolean | null;
   relevance_reasoning: string | null;
+  curated: boolean;
+  curation_source: string | null;
   // computed in SQL
   video_url: string | null;       // best mp4 variant if present
   top_concepts: string[] | null;  // up to 3 concepts from extracted entities
@@ -95,6 +97,7 @@ export type ItemFilters = {
   excludeRetweets?: boolean;
   relevantOnly?: boolean;
   leadOnly?: boolean;
+  curatedOnly?: boolean;
   hnTrack?: HnTrack;
   rssTrack?: RssTrack;
   sort?: SortKey;
@@ -117,6 +120,7 @@ export async function listItems(f: ItemFilters): Promise<{
   if (f.excludeRetweets) conditions.push(sql`coalesce((ri.payload->>'isRetweet')::bool, false) IS FALSE`);
   if (f.relevantOnly) conditions.push(sql`ri.is_relevant = true`);
   if (f.leadOnly) conditions.push(sql`ri.is_lead_signal = true`);
+  if (f.curatedOnly) conditions.push(sql`ri.curated = true`);
   if (f.hnTrack) conditions.push(sql`ri.metrics->>'hn_track' = ${f.hnTrack}`);
   if (f.rssTrack) conditions.push(sql`ri.metrics->>'rss_track' = ${f.rssTrack}`);
 
@@ -135,6 +139,7 @@ export async function listItems(f: ItemFilters): Promise<{
            ri.external_id, ri.external_url, ri.title, ri.body, ri.author_handle,
            ri.published_at, ri.created_at, ri.metrics, ri.processing_status,
            ri.is_relevant, ri.is_lead_signal, ri.relevance_reasoning,
+           ri.curated, ri.curation_source,
            -- best mp4 variant from Twitter extendedEntities (X items only)
            (
              SELECT v->>'url'
@@ -869,6 +874,41 @@ async function getTopicTopKols(topKolIds: number[]) {
     ORDER BY tier NULLS LAST, display_name
   `);
   return (r as unknown as { rows: { id: number; name: string; tier: number | null }[] }).rows;
+}
+
+export type CuratedHighlight = {
+  topic_id: number;
+  topic_name: string;
+  topic_slug: string;
+  curated_count: number;
+  reel_titles: string[];
+  reel_hooks: string[];
+  reel_external_urls: string[];
+};
+
+export async function getCuratedHighlights(limit = 5): Promise<CuratedHighlight[]> {
+  // Topics from the active run that contain at least one curated reel.
+  // Returns topic info + the curated reels' titles + hook texts for preview.
+  const r = await db.execute(sql`
+    SELECT
+      t.id          AS topic_id,
+      t.name        AS topic_name,
+      t.slug        AS topic_slug,
+      t.velocity_24h,
+      count(DISTINCT ri.id) FILTER (WHERE ri.curated = true)::int AS curated_count,
+      array_agg(DISTINCT ri.title) FILTER (WHERE ri.curated = true)         AS reel_titles,
+      array_agg(DISTINCT (ri.metrics->>'hook_text')) FILTER (WHERE ri.curated = true) AS reel_hooks,
+      array_agg(DISTINCT ri.external_url) FILTER (WHERE ri.curated = true)  AS reel_external_urls
+    FROM marketing.v_topics_active t
+    JOIN marketing.marketing_topic_items ti ON ti.topic_id = t.id
+    JOIN marketing.marketing_raw_items   ri ON ri.id = ti.raw_item_id
+    GROUP BY t.id, t.name, t.slug, t.velocity_24h
+    HAVING count(*) FILTER (WHERE ri.curated = true) > 0
+    ORDER BY count(*) FILTER (WHERE ri.curated = true) DESC,
+             t.velocity_24h DESC
+    LIMIT ${limit}
+  `);
+  return (r as unknown as { rows: CuratedHighlight[] }).rows;
 }
 
 export async function getDailyBrief(): Promise<{

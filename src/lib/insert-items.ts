@@ -17,6 +17,10 @@ export type RawItemInput = {
   payload: Record<string, unknown> | null;
   imageUrls?: string[] | null;
   kolId?: number | null;
+  // Phase A.6 — curated provenance. Set by the reels-curated scraper to mark
+  // hand-vetted items that should dominate the topic pipeline.
+  curated?: boolean;
+  curationSource?: string | null;
 };
 
 export type InsertCounts = {
@@ -48,6 +52,8 @@ export async function insertRawItems(
         metrics: item.metrics,
         payload: item.payload,
         imageUrls: item.imageUrls ?? null,
+        curated: item.curated ?? false,
+        curationSource: item.curationSource ?? null,
       })
       .onConflictDoNothing()
       .returning({ id: schema.marketingRawItems.id });

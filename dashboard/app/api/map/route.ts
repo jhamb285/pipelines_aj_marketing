@@ -36,7 +36,8 @@ export type GraphSubtopicNode = {
   label: string;
   topic_slug: string;
   topic_id: number;
-  entity_type: "person" | "company" | "product" | "concept";
+  // Phase A.6 — entity_type widened to cover the reels-kg taxonomy
+  entity_type: string;
   entity_value: string;
   item_count: number;
   rank: number;
@@ -51,6 +52,7 @@ export type GraphItemNode = {
   source_slug: string;
   external_url: string | null;
   engagement: number;
+  curated: boolean;
 };
 
 export type GraphLink = {
@@ -129,7 +131,8 @@ export async function GET() {
     }[];
   }).rows;
 
-  // Top-N items per topic by engagement.
+  // Top-N items per topic by engagement. Curated items always sort first
+  // so they're guaranteed to make it into the rendered graph.
   const itemsR = await db.execute(sql`
     WITH ranked AS (
       SELECT
@@ -138,6 +141,7 @@ export async function GET() {
         ri.title,
         ri.body,
         ri.external_url,
+        ri.curated,
         s.slug AS source_slug,
         coalesce(
           (ri.metrics->>'likes')::int,
@@ -147,13 +151,14 @@ export async function GET() {
         ) AS engagement,
         row_number() OVER (
           PARTITION BY ti.topic_id
-          ORDER BY coalesce(
-            (ri.metrics->>'likes')::int,
-            (ri.metrics->>'points')::int,
-            (ri.metrics->>'engagement')::int,
-            0
-          ) DESC NULLS LAST,
-          ri.id DESC
+          ORDER BY ri.curated DESC,
+                   coalesce(
+                     (ri.metrics->>'likes')::int,
+                     (ri.metrics->>'points')::int,
+                     (ri.metrics->>'engagement')::int,
+                     0
+                   ) DESC NULLS LAST,
+                   ri.id DESC
         ) AS rnk
       FROM marketing.marketing_topic_items ti
       JOIN marketing.marketing_topics t ON t.id = ti.topic_id
@@ -161,7 +166,7 @@ export async function GET() {
       JOIN marketing.marketing_sources s ON s.id = ri.source_id
       WHERE t.run_id = ${runId}
     )
-    SELECT topic_id, raw_item_id, title, body, external_url, source_slug, engagement
+    SELECT topic_id, raw_item_id, title, body, external_url, source_slug, engagement, curated
     FROM ranked
     WHERE rnk <= ${TOP_ITEMS_PER_TOPIC}
   `);
@@ -174,6 +179,7 @@ export async function GET() {
       external_url: string | null;
       source_slug: string;
       engagement: number;
+      curated: boolean;
     }[];
   }).rows;
 
@@ -245,6 +251,7 @@ export async function GET() {
       source_slug: item.source_slug,
       external_url: item.external_url,
       engagement: Number(item.engagement),
+      curated: Boolean(item.curated),
     });
     links.push({
       source: `t:${item.topic_id}`,

@@ -38,6 +38,8 @@ export const marketingSourceSlug = marketing.enum("marketing_source_slug", [
   "x_kols",
   "x_trends",
   "instagram",
+  // Phase A.6 — curated reels from jhamb285/instagram_reels_analysis
+  "instagram_reels_curated",
 ]);
 
 export const marketingScrapeStatus = marketing.enum("marketing_scrape_status", [
@@ -52,10 +54,26 @@ export const marketingProcessingStatus = marketing.enum(
 );
 
 export const marketingEntityType = marketing.enum("marketing_entity_type", [
+  // Original 4 — Gemini extractor on scraped items
   "person",
   "company",
   "product",
   "concept",
+  // Phase A.6 — extended taxonomy from reels-kg (jhamb285/instagram_reels_analysis)
+  "topic",
+  "location",
+  "technique",
+  "aesthetic",
+  "object",
+  "music_genre",
+  "text_overlay",
+  "hook_pattern",
+  "cta_type",
+  "pacing_style",
+  "narrative_arc",
+  "audience_segment",
+  "content_format",
+  "engagement_signal",
 ]);
 
 // pgvector column type. Dim 3072 for Gemini's gemini-embedding-001 (matryoshka).
@@ -179,6 +197,10 @@ export const marketingRawItems = marketing.table(
     isRelevant: boolean("is_relevant"),
     isLeadSignal: boolean("is_lead_signal"),
     relevanceReasoning: text("relevance_reasoning"),
+    // Phase A.6 — curated provenance. true means item came from a hand-vetted
+    // source (currently only the reels-kg pipeline). curationSource names which.
+    curated: boolean("curated").notNull().default(false),
+    curationSource: text("curation_source"),
     userOwner: text("user_owner").notNull().default("aj"),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()

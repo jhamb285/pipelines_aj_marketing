@@ -70,7 +70,13 @@ type ItemRow = {
   kol_id: number | null;
   published_at: Date | null;
   engagement: number;
+  curated: boolean;
 };
+
+// How many times to repeat curated items in the LLM input. Higher = stronger
+// pull on cluster centers. 5x is enough to dominate without overflowing the
+// 32K output token budget.
+const CURATED_BOOST = 5;
 
 type ClusterResult = { name: string; blurb: string; item_ids: number[] };
 
@@ -93,6 +99,9 @@ function parseArgs(): { days: number; limit: number } {
 
 async function fetchRelevantItems(daysBack: number, limit: number): Promise<ItemRow[]> {
   const since = new Date(Date.now() - daysBack * 24 * 60 * 60 * 1000);
+  // Curated items aren't subject to the time window — once vetted, they stay
+  // in the working set indefinitely (they're capped by the count of curated
+  // items in DB, ~40-100 max).
   const r = await db.execute(sql`
     SELECT
       ri.id,
@@ -105,12 +114,13 @@ async function fetchRelevantItems(daysBack: number, limit: number): Promise<Item
         (ri.metrics->>'likes')::int,
         (ri.metrics->>'points')::int,
         0
-      ) AS engagement
+      ) AS engagement,
+      ri.curated
     FROM marketing.marketing_raw_items ri
     JOIN marketing.marketing_sources s ON s.id = ri.source_id
     WHERE ri.is_relevant = true
-      AND ri.created_at >= ${since}
-    ORDER BY engagement DESC NULLS LAST, ri.created_at DESC
+      AND (ri.curated = true OR ri.created_at >= ${since})
+    ORDER BY ri.curated DESC, engagement DESC NULLS LAST, ri.created_at DESC
     LIMIT ${limit}
   `);
   return (r as unknown as { rows: ItemRow[] }).rows;
@@ -122,15 +132,21 @@ async function callGemini(items: ItemRow[]): Promise<{
   inputTokens: number;
   outputTokens: number;
 }> {
-  const compact = items
-    .map((i) => {
-      const text = (i.title || i.body_excerpt).replace(/\s+/g, " ").slice(0, 220);
-      // Force id to a numeric form so Gemini's INTEGER schema returns matching values.
-      return `${Number(i.id)}|${text}`;
-    })
-    .join("\n");
+  // Build the per-item compact line; curated items get repeated CURATED_BOOST
+  // times to pull cluster centers toward AJ's hand-vetted content.
+  const lines: string[] = [];
+  let curatedCount = 0;
+  for (const i of items) {
+    const text = (i.title || i.body_excerpt).replace(/\s+/g, " ").slice(0, 220);
+    // Force id to a numeric form so Gemini's INTEGER schema returns matching values.
+    const line = `${Number(i.id)}|${text}`;
+    const repeat = i.curated ? CURATED_BOOST : 1;
+    if (i.curated) curatedCount++;
+    for (let r = 0; r < repeat; r++) lines.push(line);
+  }
+  const compact = lines.join("\n");
 
-  const prompt = `Items to cluster (id|text):\n${compact}\n\nReturn 30-80 clusters. Every item id above must appear in exactly one cluster's item_ids.`;
+  const prompt = `Items to cluster (id|text):\n${compact}\n\nNote: ${curatedCount} of the input items are CURATED (hand-vetted by the user) and may appear repeated above — they should anchor cluster identity.\n\nReturn 30-80 clusters. Every UNIQUE item id above must appear in exactly one cluster's item_ids (do not list duplicates).`;
 
   const resp = await getClient().models.generateContent({
     model: MODEL,
@@ -379,10 +395,28 @@ async function persistSubtopics(runId: number): Promise<number> {
         (
           te.item_count::numeric *
           CASE te.entity_type
-            WHEN 'product' THEN 1.0
-            WHEN 'company' THEN 1.0
-            WHEN 'concept' THEN 0.7
-            WHEN 'person'  THEN 0.3
+            -- Original 4 (Gemini scraped extraction)
+            WHEN 'product'         THEN 1.0
+            WHEN 'company'         THEN 1.0
+            WHEN 'concept'         THEN 0.7
+            WHEN 'person'          THEN 0.3
+            -- Phase A.6 — reels-kg taxonomy. Strategy types are gold for
+            -- content prep (tell AJ HOW to frame his post), so we weight
+            -- them above generic topics.
+            WHEN 'hook_pattern'    THEN 0.9
+            WHEN 'cta_type'        THEN 0.9
+            WHEN 'pacing_style'    THEN 0.9
+            WHEN 'narrative_arc'   THEN 0.9
+            WHEN 'topic'           THEN 0.8
+            WHEN 'aesthetic'       THEN 0.8
+            WHEN 'music_genre'     THEN 0.8
+            WHEN 'technique'       THEN 0.8
+            WHEN 'content_format'  THEN 0.7
+            WHEN 'audience_segment' THEN 0.7
+            WHEN 'engagement_signal' THEN 0.6
+            WHEN 'text_overlay'    THEN 0.5
+            WHEN 'object'          THEN 0.5
+            WHEN 'location'        THEN 0.5
             ELSE 0.5
           END
           - 0.5 * (etc.topic_count - 1)
