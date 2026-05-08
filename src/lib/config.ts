@@ -161,3 +161,11 @@ export const HN_AI_NEWS_MIN_POINTS = 10;
 export const HN_SHOW_HN_WINDOW_DAYS = 7;
 export const HN_SHOW_HN_MIN_POINTS = 5;
 export const HN_SHOW_HN_TOP_N = 30;
+
+// ─── Curated reels (Phase A.6) ──────────────────────────────────────────────
+// AJ's reels-kg project (jhamb285/instagram_reels_analysis) maintains a SQLite
+// DB of hand-curated Instagram reels with rich Gemini analysis. Marketing
+// pipeline reads it directly. Override via env var REELS_DB_PATH for local dev
+// (e.g. after scp'ing the file off mediaos).
+export const REELS_DB_PATH =
+  process.env.REELS_DB_PATH ?? "/opt/reels-kg/brain.sqlite";

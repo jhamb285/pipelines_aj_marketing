@@ -1,23 +1,26 @@
 import Link from "next/link";
 import { Nav } from "../components/Nav";
 import { TopicCard } from "../components/TopicCard";
-import { fmtNum, timeAgo } from "../lib/format";
+import { clip, fmtNum, timeAgo } from "../lib/format";
 import {
   getActiveTopicRun,
+  getCuratedHighlights,
   getDailyBrief,
   getFlagCounts,
   getProcessingHealth,
+  type CuratedHighlight,
   type TopicWithExamples,
 } from "../lib/queries";
 
 export const dynamic = "force-dynamic";
 
 export default async function DailyBriefPage() {
-  const [{ top, runners }, run, processing, flags] = await Promise.all([
+  const [{ top, runners }, run, processing, flags, curated] = await Promise.all([
     getDailyBrief(),
     getActiveTopicRun(),
     getProcessingHealth(),
     getFlagCounts(),
+    getCuratedHighlights(5),
   ]);
 
   return (
@@ -47,6 +50,8 @@ export default async function DailyBriefPage() {
             )}
           </div>
         </header>
+
+        {curated.length > 0 && <CuratedHighlightsSection highlights={curated} />}
 
         {top ? (
           <>
@@ -93,6 +98,51 @@ function EmptyBrief() {
       <pre className="text-xs text-zinc-400 bg-zinc-950 inline-block px-3 py-2 rounded">bun src/workers/topic-clusterer.ts</pre>
       <p className="pt-2">First run takes ~60s and writes 30-80 topics from the last 7 days of relevant items.</p>
     </div>
+  );
+}
+
+function CuratedHighlightsSection({ highlights }: { highlights: CuratedHighlight[] }) {
+  return (
+    <section>
+      <div className="flex items-baseline justify-between mb-2">
+        <div className="text-xs uppercase tracking-wider text-amber-300">
+          ★ Curated highlights — your reels showing up in topics
+        </div>
+        <Link href="/items?curated=1" className="text-xs text-zinc-500 hover:text-zinc-300">
+          See all curated →
+        </Link>
+      </div>
+      <div className="grid md:grid-cols-2 gap-3">
+        {highlights.map((h) => (
+          <Link
+            key={h.topic_id}
+            href={`/topics/${h.topic_slug}`}
+            className="block border border-amber-500/30 bg-gradient-to-br from-amber-500/5 to-transparent rounded-md p-3 hover:border-amber-500/60 transition"
+          >
+            <div className="flex items-baseline justify-between gap-2">
+              <h3 className="text-sm font-semibold text-zinc-100 truncate">
+                {h.topic_name}
+              </h3>
+              <span className="text-[10px] uppercase tracking-wider text-amber-300 whitespace-nowrap">
+                ★ {h.curated_count} reel{h.curated_count > 1 ? "s" : ""}
+              </span>
+            </div>
+            {h.reel_hooks?.filter(Boolean).slice(0, 2).map((hook, i) => (
+              hook ? (
+                <p key={i} className="text-xs text-zinc-400 mt-1.5 italic line-clamp-2">
+                  &ldquo;{clip(hook, 140)}&rdquo;
+                </p>
+              ) : null
+            ))}
+            {(!h.reel_hooks || h.reel_hooks.filter(Boolean).length === 0) && h.reel_titles?.[0] && (
+              <p className="text-xs text-zinc-500 mt-1.5 line-clamp-1">
+                {clip(h.reel_titles[0]!, 120)}
+              </p>
+            )}
+          </Link>
+        ))}
+      </div>
+    </section>
   );
 }
 

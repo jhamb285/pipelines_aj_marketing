@@ -224,6 +224,8 @@ export function MapView() {
     if (node.kind === "subtopic") {
       return 5 + Math.sqrt((node as GraphSubtopicNode).item_count) * 2.2;
     }
+    // Curated reels render larger so they're scannable in the firehose.
+    if ((node as GraphItemNode).curated) return 6;
     return 2.4;
   }, []);
 
@@ -319,6 +321,19 @@ export function MapView() {
       ctx.arc(node.x, node.y, r, 0, 2 * Math.PI);
       ctx.fillStyle = color;
       ctx.fill();
+      // Curated reels: gold ring + star glyph in center
+      if (node.curated && !isGrey) {
+        ctx.lineWidth = 1.6;
+        ctx.strokeStyle = "#fbbf24";
+        ctx.stroke();
+        // Star glyph
+        const starSize = Math.max(6, r * 0.9);
+        ctx.fillStyle = "#fbbf24";
+        ctx.font = `700 ${starSize}px system-ui, sans-serif`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("★", node.x, node.y + 0.5);
+      }
       if (hoverIdRef.current === node.id && globalScale > 0.5) {
         const fontSize = Math.max(9, 10 / Math.max(0.7, globalScale));
         ctx.font = `500 ${fontSize}px system-ui, sans-serif`;
@@ -327,7 +342,7 @@ export function MapView() {
         ctx.lineWidth = 3;
         ctx.strokeStyle = "#0a0a0a";
         ctx.strokeText(node.label, node.x, node.y + r + 3);
-        ctx.fillStyle = "#a1a1aa";
+        ctx.fillStyle = node.curated ? "#fbbf24" : "#a1a1aa";
         ctx.fillText(node.label, node.x, node.y + r + 3);
       }
     },
@@ -603,7 +618,14 @@ export function MapView() {
             {tooltip.node.kind}
             {tooltip.node.kind === "topic" && ` · ${(tooltip.node as GraphTopicNode).stage}`}
             {tooltip.node.kind === "subtopic" && ` · ${(tooltip.node as GraphSubtopicNode).entity_type}`}
-            {tooltip.node.kind === "item" && ` · ${(tooltip.node as GraphItemNode).source_slug}`}
+            {tooltip.node.kind === "item" && (
+              <>
+                {(tooltip.node as GraphItemNode).curated && (
+                  <span className="text-amber-300"> · ★ curated</span>
+                )}
+                {` · ${(tooltip.node as GraphItemNode).source_slug}`}
+              </>
+            )}
           </p>
           <p className="mt-0.5 text-[13px] font-semibold leading-tight text-zinc-100">
             {tooltip.node.label}
@@ -633,6 +655,8 @@ export function MapView() {
         <Dot color="#f59e0b" label="emerging" />
         <Dot color="#3b82f6" label="building" />
         <Dot color="#ef4444" label="peaked" />
+        <span className="text-zinc-700 mx-1">·</span>
+        <span className="text-amber-300">★ curated reel</span>
       </div>
     </div>
   );
