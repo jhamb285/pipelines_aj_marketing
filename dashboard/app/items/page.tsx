@@ -2,7 +2,7 @@ import Link from "next/link";
 import { AnalyzeVideoButton } from "../../components/AnalyzeVideoButton";
 import { Nav } from "../../components/Nav";
 import { clip, fmtNum, timeAgo } from "../../lib/format";
-import { listItems, type HnTrack } from "../../lib/queries";
+import { listItems, type HnTrack, type RssTrack } from "../../lib/queries";
 
 export const dynamic = "force-dynamic";
 
@@ -12,15 +12,28 @@ const HN_TRACK_OPTIONS: { key: HnTrack; label: string; tone: string }[] = [
   { key: "firehose", label: "Firehose (lead-mining)", tone: "text-zinc-300 border-zinc-600 bg-zinc-800/50" },
 ];
 
+const RSS_TRACK_OPTIONS: { key: RssTrack; label: string; tone: string }[] = [
+  { key: "lab", label: "Lab", tone: "text-purple-300 border-purple-500/40 bg-purple-500/10" },
+  { key: "news", label: "News", tone: "text-blue-300 border-blue-500/40 bg-blue-500/10" },
+  { key: "kol", label: "KOL", tone: "text-orange-300 border-orange-500/40 bg-orange-500/10" },
+  { key: "aggregator", label: "Aggregator", tone: "text-zinc-300 border-zinc-600 bg-zinc-800/50" },
+  { key: "vertical", label: "Vertical", tone: "text-emerald-300 border-emerald-500/40 bg-emerald-500/10" },
+];
+
 function parseHnTrack(raw: string | undefined): HnTrack | undefined {
   if (raw === "ai_news" || raw === "show_hn_github" || raw === "firehose") return raw;
+  return undefined;
+}
+
+function parseRssTrack(raw: string | undefined): RssTrack | undefined {
+  if (raw === "lab" || raw === "news" || raw === "kol" || raw === "aggregator" || raw === "vertical") return raw;
   return undefined;
 }
 
 export default async function ItemsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ source?: string; kol?: string; q?: string; page?: string; rt?: string; relevant?: string; lead?: string; sort?: string; hn_track?: string }>;
+  searchParams: Promise<{ source?: string; kol?: string; q?: string; page?: string; rt?: string; relevant?: string; lead?: string; sort?: string; hn_track?: string; rss_track?: string }>;
 }) {
   const sp = await searchParams;
   const page = sp.page ? parseInt(sp.page, 10) : 1;
@@ -29,6 +42,7 @@ export default async function ItemsPage({
   const leadOnly = sp.lead === "1";
   const sort = sp.sort === "likes" ? "likes" : "published";
   const hnTrack = parseHnTrack(sp.hn_track);
+  const rssTrack = parseRssTrack(sp.rss_track);
 
   const { rows, total } = await listItems({
     source: sp.source,
@@ -38,6 +52,7 @@ export default async function ItemsPage({
     relevantOnly,
     leadOnly,
     hnTrack,
+    rssTrack,
     sort,
     page,
     pageSize: 30,
@@ -54,6 +69,7 @@ export default async function ItemsPage({
     if (sp.relevant === "1") next.set("relevant", "1");
     if (sp.lead === "1") next.set("lead", "1");
     if (hnTrack) next.set("hn_track", hnTrack);
+    if (rssTrack) next.set("rss_track", rssTrack);
     if (sp.sort === "likes") next.set("sort", "likes");
     if (page > 1) next.set("page", String(page));
     for (const [k, v] of Object.entries(overrides)) {
@@ -122,7 +138,7 @@ export default async function ItemsPage({
           >
             <option value="">all sources</option>
             <option value="hn">hn</option>
-            <option value="rss">rss</option>
+            <option value="rss">AI News (rss)</option>
             <option value="google_trends">google_trends</option>
             <option value="github">github</option>
             <option value="reddit">reddit</option>
@@ -135,7 +151,7 @@ export default async function ItemsPage({
           </select>
           {!excludeRetweets ? <input type="hidden" name="rt" value="1" /> : null}
           <button className="px-3 py-1.5 bg-zinc-100 text-zinc-900 rounded text-sm">Apply</button>
-          {(sp.source || sp.kol || sp.q || hnTrack) && (
+          {(sp.source || sp.kol || sp.q || hnTrack || rssTrack) && (
             <Link
               href="/items"
               className="px-3 py-1.5 border border-zinc-800 rounded text-sm text-zinc-300"
@@ -144,6 +160,37 @@ export default async function ItemsPage({
             </Link>
           )}
         </form>
+
+        {/* RSS / AI News track chips — only meaningful when source is rss (or unfiltered) */}
+        {(!sp.source || sp.source === "rss") && (
+          <div className="flex items-center gap-2 text-xs flex-wrap">
+            <span className="text-zinc-600 uppercase tracking-wider mr-1">AI News track:</span>
+            {RSS_TRACK_OPTIONS.map((opt) => {
+              const active = rssTrack === opt.key;
+              return (
+                <Link
+                  key={opt.key}
+                  href={linkBase({ rss_track: active ? undefined : opt.key, page: undefined })}
+                  className={
+                    "inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border " +
+                    (active ? opt.tone : "text-zinc-500 border-zinc-800 hover:text-zinc-300")
+                  }
+                >
+                  {active && <span>✓</span>}
+                  {opt.label}
+                </Link>
+              );
+            })}
+            {rssTrack && (
+              <Link
+                href={linkBase({ rss_track: undefined, page: undefined })}
+                className="text-zinc-600 hover:text-zinc-300 ml-1"
+              >
+                ✕ clear track
+              </Link>
+            )}
+          </div>
+        )}
 
         {/* HN track chips — only meaningful when source is hn (or unfiltered) */}
         {(!sp.source || sp.source === "hn") && (
@@ -201,14 +248,19 @@ export default async function ItemsPage({
                       story_title?: string;
                       type?: string;
                       hn_track?: HnTrack;
+                      rss_track?: RssTrack;
                       github_repo?: string;
                       num_comments?: number;
+                      feedName?: string;
                     }
                   | null;
                 const likes = m?.likes ?? m?.points ?? null;
                 const isHnComment = m?.type === "comment";
                 const hnTrackTag = m?.hn_track;
+                const rssTrackTag = m?.rss_track;
                 const githubRepo = m?.github_repo;
+                // Display alias for the rss source slug.
+                const displaySlug = r.source_slug === "rss" ? "ai_news" : r.source_slug;
                 return (
                   <tr key={r.id} className="border-t border-zinc-800/60 hover:bg-zinc-900/30 align-top">
                     <td className="px-4 py-2">
@@ -225,7 +277,7 @@ export default async function ItemsPage({
                       </div>
                     </td>
                     <td className="px-3 py-2 font-mono text-xs text-zinc-400">
-                      <div>{r.source_slug}</div>
+                      <div>{displaySlug}</div>
                       {hnTrackTag && hnTrackTag !== "firehose" && (
                         <Link
                           href={linkBase({ hn_track: hnTrackTag, page: undefined })}
@@ -238,6 +290,30 @@ export default async function ItemsPage({
                         >
                           {hnTrackTag === "ai_news" ? "ai news" : "show hn"}
                         </Link>
+                      )}
+                      {rssTrackTag && (
+                        <Link
+                          href={linkBase({ rss_track: rssTrackTag, page: undefined })}
+                          className={
+                            "inline-block mt-1 px-1.5 py-0.5 text-[10px] rounded border " +
+                            (rssTrackTag === "lab"
+                              ? "text-purple-300 border-purple-500/40 bg-purple-500/10"
+                              : rssTrackTag === "news"
+                                ? "text-blue-300 border-blue-500/40 bg-blue-500/10"
+                                : rssTrackTag === "kol"
+                                  ? "text-orange-300 border-orange-500/40 bg-orange-500/10"
+                                  : rssTrackTag === "aggregator"
+                                    ? "text-zinc-300 border-zinc-600 bg-zinc-800/50"
+                                    : "text-emerald-300 border-emerald-500/40 bg-emerald-500/10")
+                          }
+                        >
+                          {rssTrackTag}
+                        </Link>
+                      )}
+                      {m?.feedName && r.source_slug === "rss" && (
+                        <div className="mt-1 text-[10px] text-zinc-500 truncate max-w-[140px]" title={m.feedName}>
+                          {clip(m.feedName, 22)}
+                        </div>
                       )}
                       {githubRepo && (
                         <a

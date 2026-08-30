@@ -14,7 +14,7 @@ const STAGE_STYLES: Record<string, string> = {
 
 const SOURCE_LABELS: Record<string, string> = {
   hn: "HN",
-  rss: "RSS",
+  rss: "AI",
   github: "GH",
   youtube: "YT",
   google_trends: "Trends",

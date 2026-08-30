@@ -9,7 +9,18 @@ import { closeRunFailure, closeRunSuccess, openRun } from "../lib/scrape-runs";
 import { getSince } from "../lib/since";
 import { getSourceBySlug, markSourceRun } from "../lib/sources";
 
-const parser: Parser = new Parser({ timeout: 15000 });
+// Some feeds (aifeed.dev, Neptune, Futurism) reject default-headered requests.
+// Browser-like User-Agent + a permissive RSS Accept header fixes 403/406 cases
+// while still being honest about who we are.
+const parser: Parser = new Parser({
+  timeout: 15000,
+  headers: {
+    "User-Agent":
+      "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15) AppleWebKit/537.36 (KHTML, like Gecko) eaglytics-trend-ideation/0.1 Safari/537.36",
+    Accept:
+      "application/rss+xml, application/atom+xml, application/xml, text/xml, */*;q=0.1",
+  },
+});
 
 export async function scrapeRss(): Promise<InsertCounts> {
   const source = await getSourceBySlug("rss");
@@ -59,6 +70,7 @@ export async function scrapeRss(): Promise<InsertCounts> {
             metrics: {
               feedName: feed.name,
               feedUrl: feed.url,
+              rss_track: feed.track,
               categories: entry.categories ?? [],
             },
             payload: entry as unknown as Record<string, unknown>,

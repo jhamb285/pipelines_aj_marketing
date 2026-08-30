@@ -86,6 +86,7 @@ export type ItemRow = {
 
 export type SortKey = "published" | "likes";
 export type HnTrack = "firehose" | "ai_news" | "show_hn_github";
+export type RssTrack = "lab" | "news" | "kol" | "aggregator" | "vertical";
 
 export type ItemFilters = {
   source?: string;
@@ -95,6 +96,7 @@ export type ItemFilters = {
   relevantOnly?: boolean;
   leadOnly?: boolean;
   hnTrack?: HnTrack;
+  rssTrack?: RssTrack;
   sort?: SortKey;
   page?: number;
   pageSize?: number;
@@ -116,6 +118,7 @@ export async function listItems(f: ItemFilters): Promise<{
   if (f.relevantOnly) conditions.push(sql`ri.is_relevant = true`);
   if (f.leadOnly) conditions.push(sql`ri.is_lead_signal = true`);
   if (f.hnTrack) conditions.push(sql`ri.metrics->>'hn_track' = ${f.hnTrack}`);
+  if (f.rssTrack) conditions.push(sql`ri.metrics->>'rss_track' = ${f.rssTrack}`);
 
   const whereClause = conditions.reduce((acc, c, i) => (i === 0 ? c : sql`${acc} AND ${c}`));
 
